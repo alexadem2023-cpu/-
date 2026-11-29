@@ -1,0 +1,6 @@
+{
+  "name": "إدارة المقهى",
+  "description": "تطبيق ويب تقدمي (PWA) لإدارة المقهى والعمال والورديات بواجهة عربية أولاً.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

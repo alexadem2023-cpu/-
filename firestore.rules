@@ -1,0 +1,1854 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPayrollId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCompositeId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 180 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCafeId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthKey(monthKey) {
+      return monthKey is string && monthKey.size() == 7 && monthKey.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isNotBootstrapped() {
+      return !exists(/databases/$(database)/documents/system/bootstrap);
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isValidUnit(unit) {
+      return unit in ['kg', 'g', 'L', 'ml', 'piece'];
+    }
+
+    // --- Phase 1 Validation Blueprints ---
+    function isValidBootstrap(data) {
+      return data.keys().hasAll(['initialized', 'cafeId'])
+        && data.keys().hasOnly(['initialized', 'cafeId'])
+        && data.initialized is bool
+        && data.initialized == true
+        && isValidCafeId(data.cafeId);
+    }
+
+    function isValidAdminMarker(data, targetUid) {
+      return data.keys().hasAll(['uid', 'cafeId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'cafeId', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == targetUid
+        && isValidCafeId(data.cafeId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCafe(data, targetCafeId) {
+      return data.keys().hasAll(['cafeId', 'name', 'currency', 'paymentMethod', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['cafeId', 'name', 'currency', 'paymentMethod', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isValidCafeId(data.cafeId)
+        && data.cafeId == targetCafeId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.currency == 'TND'
+        && data.paymentMethod == 'cash_only'
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccount(data, targetUserId) {
+      return data.keys().hasAll([
+          'uid', 'cafeId', 'fullName', 'username', 'role',
+          'phone', 'monthlySalary', 'shiftId', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'cafeId', 'fullName', 'username', 'role',
+          'phone', 'monthlySalary', 'shiftId', 'restDays', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == targetUserId
+        && isValidCafeId(data.cafeId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 40
+        && data.username.matches('^[a-zA-Z0-9._-]+$')
+        && (data.role == 'admin' || data.role == 'worker')
+        && data.phone is string && data.phone.size() <= 24
+        && (data.monthlySalary is int || data.monthlySalary is float)
+        && data.monthlySalary >= 0 && data.monthlySalary <= 1000000
+        && data.shiftId is string && data.shiftId.size() <= 128
+        && (data.shiftId == '' || isValidId(data.shiftId))
+        && (!('restDays' in data) || (
+          data.restDays is list
+          && data.restDays.size() <= 7
+          && (data.restDays.size() == 0 || (data.restDays[0] is int && data.restDays[0] >= 0 && data.restDays[0] <= 6))
+        ))
+        && (data.status == 'active' || data.status == 'suspended')
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShift(data, targetShiftId) {
+      return data.keys().hasAll(['id', 'cafeId', 'name', 'startTime', 'endTime', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'cafeId', 'name', 'startTime', 'endTime', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == targetShiftId
+        && isValidCafeId(data.cafeId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Phase 2 Validation Blueprints ---
+    function isValidInventoryItem(data, targetItemId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'name', 'unit', 'currentQty',
+          'minThreshold', 'unitCost', 'lastMovementId',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'name', 'unit', 'currentQty',
+          'minThreshold', 'unitCost', 'lastMovementId',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetItemId
+        && isValidCafeId(data.cafeId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidUnit(data.unit)
+        && (data.currentQty is int || data.currentQty is float)
+        && data.currentQty >= -1000000 && data.currentQty <= 10000000
+        && (data.minThreshold is int || data.minThreshold is float)
+        && data.minThreshold >= 0 && data.minThreshold <= 10000000
+        && (data.unitCost is int || data.unitCost is float)
+        && data.unitCost >= 0 && data.unitCost <= 1000000
+        && data.lastMovementId is string && data.lastMovementId.size() <= 128
+        && (data.lastMovementId == '' || isValidId(data.lastMovementId))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data, targetMovementId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'itemId', 'itemName', 'type',
+          'quantityDelta', 'unit', 'totalCost', 'supplier',
+          'reason', 'orderId', 'movementDate',
+          'performedByUid', 'performedByUsername', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'itemId', 'itemName', 'type',
+          'quantityDelta', 'unit', 'totalCost', 'supplier',
+          'reason', 'orderId', 'movementDate',
+          'performedByUid', 'performedByUsername', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == targetMovementId
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100
+        && data.type in ['supply', 'sale', 'waste', 'adjustment', 'return']
+        && (data.quantityDelta is int || data.quantityDelta is float)
+        && data.quantityDelta != 0
+        && isValidUnit(data.unit)
+        && (data.totalCost is int || data.totalCost is float)
+        && data.totalCost >= 0 && data.totalCost <= 10000000
+        && data.supplier is string && data.supplier.size() <= 120
+        && data.reason is string && data.reason.size() <= 300
+        && data.orderId is string && data.orderId.size() <= 128
+        && (data.orderId == '' || isValidId(data.orderId))
+        && isValidDateKey(data.movementDate)
+        && isValidId(data.performedByUid)
+        && data.performedByUsername is string && data.performedByUsername.size() >= 1 && data.performedByUsername.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data, targetCatId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'nameAr', 'nameEn', 'nameFr',
+          'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'nameAr', 'nameEn', 'nameFr',
+          'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetCatId
+        && isValidCafeId(data.cafeId)
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 60
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 60
+        && data.nameFr is string && data.nameFr.size() >= 1 && data.nameFr.size() <= 60
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecipeEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['itemId', 'quantity', 'unit'])
+        && entry.keys().hasOnly(['itemId', 'quantity', 'unit'])
+        && isValidId(entry.itemId)
+        && (entry.quantity is int || entry.quantity is float)
+        && entry.quantity > 0 && entry.quantity <= 100000
+        && isValidUnit(entry.unit);
+    }
+
+    function isValidProduct(data, targetProductId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'nameAr', 'nameEn', 'nameFr',
+          'categoryId', 'price', 'imageUrl', 'isActive',
+          'recipe', 'computedCost', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'nameAr', 'nameEn', 'nameFr',
+          'categoryId', 'price', 'imageUrl', 'isActive',
+          'recipe', 'computedCost', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetProductId
+        && isValidCafeId(data.cafeId)
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 100
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 100
+        && data.nameFr is string && data.nameFr.size() >= 1 && data.nameFr.size() <= 100
+        && isValidId(data.categoryId)
+        && (data.price is int || data.price is float)
+        && data.price >= 0 && data.price <= 100000
+        && data.imageUrl is string && data.imageUrl.size() <= 1000
+        && data.isActive is bool
+        && data.recipe is list && data.recipe.size() <= 30
+        && (data.recipe.size() == 0 || isValidRecipeEntry(data.recipe[0]))
+        && (data.computedCost is int || data.computedCost is float)
+        && data.computedCost >= 0 && data.computedCost <= 100000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCounter(data, targetCounterId) {
+      return data.keys().hasAll(['id', 'cafeId', 'dateKey', 'seq', 'lastOrderId', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'cafeId', 'dateKey', 'seq', 'lastOrderId', 'updatedAt'])
+        && isValidId(data.id) && data.id == targetCounterId
+        && isValidCafeId(data.cafeId)
+        && isValidDateKey(data.dateKey)
+        && data.seq is int && data.seq >= 1 && data.seq <= 1000000
+        && isValidId(data.lastOrderId)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItemShape(item) {
+      return item is map
+        && item.keys().hasAll(['productId', 'nameAr', 'nameEn', 'nameFr', 'unitPrice', 'quantity', 'lineTotal'])
+        && item.keys().hasOnly(['productId', 'nameAr', 'nameEn', 'nameFr', 'unitPrice', 'costAtSale', 'quantity', 'lineTotal'])
+        && isValidId(item.productId)
+        && item.nameAr is string && item.nameAr.size() >= 1 && item.nameAr.size() <= 100
+        && item.nameEn is string && item.nameEn.size() >= 1 && item.nameEn.size() <= 100
+        && item.nameFr is string && item.nameFr.size() >= 1 && item.nameFr.size() <= 100
+        && (item.unitPrice is int || item.unitPrice is float) && item.unitPrice >= 0
+        && (!('costAtSale' in item) || ((item.costAtSale is int || item.costAtSale is float) && item.costAtSale >= 0 && item.costAtSale <= 100000))
+        && item.quantity is int && item.quantity >= 1 && item.quantity <= 200
+        && (item.lineTotal is int || item.lineTotal is float)
+        && math.abs(item.lineTotal - (item.unitPrice * item.quantity)) < 0.002;
+    }
+
+    function matchesCatalogData(prodData, item, targetCafeId) {
+      return prodData.isActive == true
+        && prodData.cafeId == targetCafeId
+        && math.abs(prodData.price - item.unitPrice) < 0.001
+        && 'costAtSale' in item
+        && math.abs(prodData.computedCost - item.costAtSale) < 0.001;
+    }
+
+    function isValidOrder(data, targetOrderId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'dateKey', 'orderNumber', 'items',
+          'totalAmount', 'paymentMethod', 'note', 'status',
+          'workerUid', 'workerUsername', 'shiftId',
+          'cancelReason', 'cancelledByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'dateKey', 'orderNumber', 'items',
+          'totalAmount', 'totalCost', 'isOfflineOrder', 'paymentMethod', 'note', 'status',
+          'workerUid', 'workerUsername', 'shiftId',
+          'cancelReason', 'cancelledByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetOrderId
+        && isValidCafeId(data.cafeId)
+        && isValidDateKey(data.dateKey)
+        && data.orderNumber is int && data.orderNumber >= 1 && data.orderNumber <= 1000000
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 7
+        && isValidOrderItemShape(data.items[0])
+        && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 1000000
+        && (!('totalCost' in data) || ((data.totalCost is int || data.totalCost is float) && data.totalCost >= 0 && data.totalCost <= 10000000))
+        && (!('isOfflineOrder' in data) || data.isOfflineOrder is bool)
+        && data.paymentMethod == 'cash'
+        && data.note is string && data.note.size() <= 300
+        && (data.status == 'completed' || data.status == 'cancelled')
+        && isValidId(data.workerUid)
+        && data.workerUsername is string && data.workerUsername.size() >= 1 && data.workerUsername.size() <= 60
+        && data.shiftId is string && data.shiftId.size() <= 128
+        && data.cancelReason is string && data.cancelReason.size() <= 300
+        && data.cancelledByUid is string && data.cancelledByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function orderItemsMatchCatalog(items, totalAmount, targetCafeId) {
+      return matchesCatalogData(get(/databases/$(database)/documents/products/$(items[0].productId)).data, items[0], targetCafeId)
+        && (items.size() < 2 || (isValidOrderItemShape(items[1]) && matchesCatalogData(get(/databases/$(database)/documents/products/$(items[1].productId)).data, items[1], targetCafeId)))
+        && (items.size() < 3 || (isValidOrderItemShape(items[2]) && matchesCatalogData(get(/databases/$(database)/documents/products/$(items[2].productId)).data, items[2], targetCafeId)))
+        && (items.size() < 4 || (isValidOrderItemShape(items[3]) && matchesCatalogData(get(/databases/$(database)/documents/products/$(items[3].productId)).data, items[3], targetCafeId)))
+        && (items.size() < 5 || (isValidOrderItemShape(items[4]) && matchesCatalogData(get(/databases/$(database)/documents/products/$(items[4].productId)).data, items[4], targetCafeId)))
+        && (items.size() < 6 || (isValidOrderItemShape(items[5]) && matchesCatalogData(get(/databases/$(database)/documents/products/$(items[5].productId)).data, items[5], targetCafeId)))
+        && (items.size() < 7 || (isValidOrderItemShape(items[6]) && matchesCatalogData(get(/databases/$(database)/documents/products/$(items[6].productId)).data, items[6], targetCafeId)))
+        && (items.size() != 1 || math.abs(totalAmount - items[0].lineTotal) < 0.002)
+        && (items.size() != 2 || math.abs(totalAmount - (items[0].lineTotal + items[1].lineTotal)) < 0.003)
+        && (items.size() != 3 || math.abs(totalAmount - (items[0].lineTotal + items[1].lineTotal + items[2].lineTotal)) < 0.004)
+        && (items.size() != 4 || math.abs(totalAmount - (items[0].lineTotal + items[1].lineTotal + items[2].lineTotal + items[3].lineTotal)) < 0.005)
+        && (items.size() != 5 || math.abs(totalAmount - (items[0].lineTotal + items[1].lineTotal + items[2].lineTotal + items[3].lineTotal + items[4].lineTotal)) < 0.006)
+        && (items.size() != 6 || math.abs(totalAmount - (items[0].lineTotal + items[1].lineTotal + items[2].lineTotal + items[3].lineTotal + items[4].lineTotal + items[5].lineTotal)) < 0.007)
+        && (items.size() != 7 || math.abs(totalAmount - (items[0].lineTotal + items[1].lineTotal + items[2].lineTotal + items[3].lineTotal + items[4].lineTotal + items[5].lineTotal + items[6].lineTotal)) < 0.008);
+    }
+
+    function isValidCancelRequest(data, targetReqId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'orderId', 'orderNumber', 'orderTotal',
+          'reason', 'status', 'requestedByUid', 'requestedByUsername',
+          'reviewedByUid', 'reviewedByUsername', 'reviewNote',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'orderId', 'orderNumber', 'orderTotal',
+          'reason', 'status', 'requestedByUid', 'requestedByUsername',
+          'reviewedByUid', 'reviewedByUsername', 'reviewNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetReqId
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.orderId)
+        && data.orderNumber is int && data.orderNumber >= 1
+        && (data.orderTotal is int || data.orderTotal is float) && data.orderTotal >= 0
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 300
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidId(data.requestedByUid)
+        && data.requestedByUsername is string && data.requestedByUsername.size() >= 1 && data.requestedByUsername.size() <= 60
+        && data.reviewedByUid is string && data.reviewedByUid.size() <= 128
+        && data.reviewedByUsername is string && data.reviewedByUsername.size() <= 60
+        && data.reviewNote is string && data.reviewNote.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Phase 3 Validation Blueprints (Wi-Fi Settings & Attendance) ---
+    function isValidAllowedNetwork(net) {
+      return net is map
+        && net.keys().hasAll(['ssid', 'bssid'])
+        && net.keys().hasOnly(['ssid', 'bssid'])
+        && net.ssid is string && net.ssid.size() >= 1 && net.ssid.size() <= 64
+        && net.bssid is string && net.bssid.size() >= 1 && net.bssid.size() <= 32
+        && net.bssid == net.bssid.upper();
+    }
+
+    function isValidCafeSettings(data, targetCafeId) {
+      return data.keys().hasAll([
+          'cafeId', 'allowedNetworks', 'lateToleranceMinutes',
+          'earlyLeaveToleranceMinutes', 'mockModeEnabled',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cafeId', 'allowedNetworks', 'lateToleranceMinutes',
+          'earlyLeaveToleranceMinutes', 'mockModeEnabled',
+          'autoAttendanceDeductionEnabled', 'latePenaltyPerMinute', 'absencePenaltyPerDay',
+          'shiftClosingDiffThreshold', 'updatedBy', 'updatedAt'
+        ])
+        && isValidCafeId(data.cafeId) && data.cafeId == targetCafeId
+        && data.allowedNetworks is list && data.allowedNetworks.size() <= 10
+        && (data.allowedNetworks.size() < 1 || isValidAllowedNetwork(data.allowedNetworks[0]))
+        && (data.allowedNetworks.size() < 2 || isValidAllowedNetwork(data.allowedNetworks[1]))
+        && (data.allowedNetworks.size() < 3 || isValidAllowedNetwork(data.allowedNetworks[2]))
+        && (data.allowedNetworks.size() < 4 || isValidAllowedNetwork(data.allowedNetworks[3]))
+        && (data.allowedNetworks.size() < 5 || isValidAllowedNetwork(data.allowedNetworks[4]))
+        && (data.allowedNetworks.size() < 6 || isValidAllowedNetwork(data.allowedNetworks[5]))
+        && (data.allowedNetworks.size() < 7 || isValidAllowedNetwork(data.allowedNetworks[6]))
+        && (data.allowedNetworks.size() < 8 || isValidAllowedNetwork(data.allowedNetworks[7]))
+        && (data.allowedNetworks.size() < 9 || isValidAllowedNetwork(data.allowedNetworks[8]))
+        && (data.allowedNetworks.size() < 10 || isValidAllowedNetwork(data.allowedNetworks[9]))
+        && data.lateToleranceMinutes is int && data.lateToleranceMinutes >= 0 && data.lateToleranceMinutes <= 180
+        && data.earlyLeaveToleranceMinutes is int && data.earlyLeaveToleranceMinutes >= 0 && data.earlyLeaveToleranceMinutes <= 180
+        && data.mockModeEnabled is bool
+        && (!('autoAttendanceDeductionEnabled' in data) || data.autoAttendanceDeductionEnabled is bool)
+        && (!('latePenaltyPerMinute' in data) || ((data.latePenaltyPerMinute is int || data.latePenaltyPerMinute is float) && data.latePenaltyPerMinute >= 0 && data.latePenaltyPerMinute <= 1000))
+        && (!('absencePenaltyPerDay' in data) || ((data.absencePenaltyPerDay is int || data.absencePenaltyPerDay is float) && data.absencePenaltyPerDay >= 0 && data.absencePenaltyPerDay <= 5000))
+        && (!('shiftClosingDiffThreshold' in data) || ((data.shiftClosingDiffThreshold is int || data.shiftClosingDiffThreshold is float) && data.shiftClosingDiffThreshold >= 0 && data.shiftClosingDiffThreshold <= 100000))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data, targetAttendanceId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'shiftId', 'shiftName', 'shiftStartTime', 'shiftEndTime',
+          'dateKey', 'monthKey', 'checkInAt', 'checkOutAt',
+          'verificationMethod', 'ssid', 'bssid', 'isMock',
+          'lateMinutes', 'earlyLeaveMinutes', 'workedMinutes',
+          'isManualEdit', 'manualEditReason', 'editedByUid', 'editedByUsername',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'shiftId', 'shiftName', 'shiftStartTime', 'shiftEndTime',
+          'dateKey', 'monthKey', 'checkInAt', 'checkOutAt',
+          'verificationMethod', 'ssid', 'bssid', 'isMock',
+          'lateMinutes', 'earlyLeaveMinutes', 'workedMinutes',
+          'isManualEdit', 'manualEditReason', 'editedByUid', 'editedByUsername',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetAttendanceId
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.workerUid)
+        && data.workerUsername is string && data.workerUsername.size() >= 1 && data.workerUsername.size() <= 60
+        && data.workerFullName is string && data.workerFullName.size() >= 1 && data.workerFullName.size() <= 100
+        && data.shiftId is string && data.shiftId.size() <= 128
+        && data.shiftName is string && data.shiftName.size() <= 60
+        && data.shiftStartTime is string && data.shiftStartTime.size() <= 5
+        && data.shiftEndTime is string && data.shiftEndTime.size() <= 5
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.checkInAt is timestamp
+        && (data.checkOutAt == null || data.checkOutAt is timestamp)
+        && data.verificationMethod in ['wifi_mock', 'wifi_capacitor', 'manual_admin']
+        && data.ssid is string && data.ssid.size() <= 64
+        && data.bssid is string && data.bssid.size() <= 32
+        && (data.bssid == '' || data.bssid == data.bssid.upper())
+        && data.isMock is bool
+        && data.lateMinutes is int && data.lateMinutes >= 0 && data.lateMinutes <= 1440
+        && data.earlyLeaveMinutes is int && data.earlyLeaveMinutes >= 0 && data.earlyLeaveMinutes <= 1440
+        && data.workedMinutes is int && data.workedMinutes >= 0 && data.workedMinutes <= 10000
+        && data.isManualEdit is bool
+        && data.manualEditReason is string && data.manualEditReason.size() <= 300
+        && data.editedByUid is string && data.editedByUid.size() <= 128
+        && data.editedByUsername is string && data.editedByUsername.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceLock(data, targetUid) {
+      return data.keys().hasAll(['workerUid', 'cafeId', 'attendanceId', 'checkInAt'])
+        && data.keys().hasOnly(['workerUid', 'cafeId', 'attendanceId', 'checkInAt'])
+        && isValidId(data.workerUid) && data.workerUid == targetUid
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.attendanceId)
+        && data.checkInAt is timestamp;
+    }
+
+    // --- Phase 4 Validation Blueprints (Advances, Advance Requests & Payroll) ---
+    function isValidCashAdvance(data, targetAdvanceId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'totalAmount', 'remainingBalance', 'installmentAmount', 'installmentsCount',
+          'paidInstallmentsCount', 'advanceDate', 'deferredMonths', 'note',
+          'status', 'requestId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'totalAmount', 'remainingBalance', 'installmentAmount', 'installmentsCount',
+          'paidInstallmentsCount', 'advanceDate', 'deferredMonths', 'note',
+          'status', 'requestId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetAdvanceId
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.workerUid)
+        && data.workerUsername is string && data.workerUsername.size() >= 1 && data.workerUsername.size() <= 60
+        && data.workerFullName is string && data.workerFullName.size() >= 1 && data.workerFullName.size() <= 100
+        && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount > 0 && data.totalAmount <= 1000000
+        && (data.remainingBalance is int || data.remainingBalance is float) && data.remainingBalance >= 0 && data.remainingBalance <= data.totalAmount + 0.001
+        && (data.installmentAmount is int || data.installmentAmount is float) && data.installmentAmount > 0 && data.installmentAmount <= 1000000
+        && data.installmentsCount is int && data.installmentsCount >= 1 && data.installmentsCount <= 120
+        && data.paidInstallmentsCount is int && data.paidInstallmentsCount >= 0 && data.paidInstallmentsCount <= 120
+        && isValidDateKey(data.advanceDate)
+        && data.deferredMonths is list && data.deferredMonths.size() <= 36
+        && (data.deferredMonths.size() == 0 || isValidMonthKey(data.deferredMonths[0]))
+        && data.note is string && data.note.size() <= 300
+        && data.status in ['active', 'closed']
+        && data.requestId is string && data.requestId.size() <= 128
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdvanceRequest(data, targetReqId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'amount', 'installmentsCount', 'reason', 'status',
+          'reviewedByUid', 'reviewedByUsername', 'reviewNote',
+          'createdAdvanceId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'amount', 'installmentsCount', 'reason', 'status',
+          'reviewedByUid', 'reviewedByUsername', 'reviewNote',
+          'createdAdvanceId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetReqId
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.workerUid)
+        && data.workerUsername is string && data.workerUsername.size() >= 1 && data.workerUsername.size() <= 60
+        && data.workerFullName is string && data.workerFullName.size() >= 1 && data.workerFullName.size() <= 100
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000
+        && data.installmentsCount is int && data.installmentsCount >= 1 && data.installmentsCount <= 36
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 300
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.reviewedByUid is string && data.reviewedByUid.size() <= 128
+        && data.reviewedByUsername is string && data.reviewedByUsername.size() <= 60
+        && data.reviewNote is string && data.reviewNote.size() <= 300
+        && data.createdAdvanceId is string && data.createdAdvanceId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayrollAdjustment(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'type', 'amount', 'reason', 'dateKey'])
+        && item.keys().hasOnly(['id', 'type', 'amount', 'reason', 'dateKey'])
+        && isValidId(item.id)
+        && item.type in ['bonus', 'deduction']
+        && (item.amount is int || item.amount is float) && item.amount > 0 && item.amount <= 1000000
+        && item.reason is string && item.reason.size() >= 1 && item.reason.size() <= 200
+        && isValidDateKey(item.dateKey);
+    }
+
+    function isValidAttendanceBreakdown(bd) {
+      return bd is map
+        && bd.keys().hasAll([
+          'enabled', 'totalLateMinutes', 'latePenaltyPerMinute', 'lateDeductionAmount',
+          'absentDays', 'absencePenaltyPerDay', 'absenceDeductionAmount',
+          'totalCalculated', 'appliedAmount', 'overridden'
+        ])
+        && bd.keys().hasOnly([
+          'enabled', 'totalLateMinutes', 'latePenaltyPerMinute', 'lateDeductionAmount',
+          'absentDays', 'absencePenaltyPerDay', 'absenceDeductionAmount',
+          'totalCalculated', 'appliedAmount', 'overridden'
+        ])
+        && bd.enabled is bool
+        && bd.totalLateMinutes is int && bd.totalLateMinutes >= 0
+        && (bd.latePenaltyPerMinute is int || bd.latePenaltyPerMinute is float) && bd.latePenaltyPerMinute >= 0
+        && (bd.lateDeductionAmount is int || bd.lateDeductionAmount is float) && bd.lateDeductionAmount >= 0
+        && bd.absentDays is int && bd.absentDays >= 0
+        && (bd.absencePenaltyPerDay is int || bd.absencePenaltyPerDay is float) && bd.absencePenaltyPerDay >= 0
+        && (bd.absenceDeductionAmount is int || bd.absenceDeductionAmount is float) && bd.absenceDeductionAmount >= 0
+        && (bd.totalCalculated is int || bd.totalCalculated is float) && bd.totalCalculated >= 0
+        && (bd.appliedAmount is int || bd.appliedAmount is float) && bd.appliedAmount >= 0
+        && bd.overridden is bool;
+    }
+
+    function isValidPayrollAdvanceLine(line) {
+      return line is map
+        && line.keys().hasAll(['advanceId', 'plannedAmount', 'deductedAmount', 'carriedOverAmount', 'note'])
+        && line.keys().hasOnly(['advanceId', 'plannedAmount', 'deductedAmount', 'carriedOverAmount', 'note'])
+        && isValidId(line.advanceId)
+        && (line.plannedAmount is int || line.plannedAmount is float) && line.plannedAmount >= 0
+        && (line.deductedAmount is int || line.deductedAmount is float) && line.deductedAmount >= 0
+        && (line.carriedOverAmount is int || line.carriedOverAmount is float) && line.carriedOverAmount >= 0
+        && line.note is string && line.note.size() <= 200;
+    }
+
+    function isValidPayrollSlip(data, targetPayrollId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'monthKey', 'workerReadKey', 'baseSalary',
+          'bonuses', 'deductions', 'attendanceBreakdown', 'advanceInstallments',
+          'totalBonuses', 'totalManualDeductions', 'attendanceDeductionAmount',
+          'totalAdvancesDeducted', 'carriedOverAdvanceAmount', 'netSalary',
+          'status', 'approvedByUid', 'approvedByUsername', 'approvedAt',
+          'paidAt', 'paidByUid', 'paidByUsername', 'paymentMethod',
+          'cancelPaymentReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'workerUid', 'workerUsername', 'workerFullName',
+          'monthKey', 'workerReadKey', 'baseSalary',
+          'bonuses', 'deductions', 'attendanceBreakdown', 'advanceInstallments',
+          'totalBonuses', 'totalManualDeductions', 'attendanceDeductionAmount',
+          'totalAdvancesDeducted', 'carriedOverAdvanceAmount', 'netSalary',
+          'status', 'approvedByUid', 'approvedByUsername', 'approvedAt',
+          'paidAt', 'paidByUid', 'paidByUsername', 'paymentMethod',
+          'cancelPaymentReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidPayrollId(data.id)
+        && data.id == targetPayrollId
+        && data.id == (data.workerUid + '_' + data.monthKey)
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.workerUid)
+        && data.workerUsername is string && data.workerUsername.size() >= 1 && data.workerUsername.size() <= 60
+        && data.workerFullName is string && data.workerFullName.size() >= 1 && data.workerFullName.size() <= 100
+        && isValidMonthKey(data.monthKey)
+        && data.workerReadKey == (data.workerUid + '_' + data.status)
+        && (data.baseSalary is int || data.baseSalary is float) && data.baseSalary >= 0 && data.baseSalary <= 1000000
+        && data.bonuses is list && data.bonuses.size() <= 50
+        && (data.bonuses.size() == 0 || isValidPayrollAdjustment(data.bonuses[0]))
+        && data.deductions is list && data.deductions.size() <= 50
+        && (data.deductions.size() == 0 || isValidPayrollAdjustment(data.deductions[0]))
+        && isValidAttendanceBreakdown(data.attendanceBreakdown)
+        && data.advanceInstallments is list && data.advanceInstallments.size() <= 20
+        && (data.advanceInstallments.size() == 0 || isValidPayrollAdvanceLine(data.advanceInstallments[0]))
+        && (data.totalBonuses is int || data.totalBonuses is float) && data.totalBonuses >= 0
+        && (data.totalManualDeductions is int || data.totalManualDeductions is float) && data.totalManualDeductions >= 0
+        && (data.attendanceDeductionAmount is int || data.attendanceDeductionAmount is float) && data.attendanceDeductionAmount >= 0
+        && (data.totalAdvancesDeducted is int || data.totalAdvancesDeducted is float) && data.totalAdvancesDeducted >= 0
+        && (data.carriedOverAdvanceAmount is int || data.carriedOverAdvanceAmount is float) && data.carriedOverAdvanceAmount >= 0
+        && (data.netSalary is int || data.netSalary is float) && data.netSalary >= 0 && data.netSalary <= 10000000
+        && data.status in ['draft', 'approved', 'paid']
+        && data.approvedByUid is string && data.approvedByUid.size() <= 128
+        && data.approvedByUsername is string && data.approvedByUsername.size() <= 60
+        && (data.approvedAt == null || data.approvedAt is timestamp)
+        && (data.paidAt == null || data.paidAt is timestamp)
+        && data.paidByUid is string && data.paidByUid.size() <= 128
+        && data.paidByUsername is string && data.paidByUsername.size() <= 60
+        && data.paymentMethod == 'cash'
+        && data.cancelPaymentReason is string && data.cancelPaymentReason.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditAction(action) {
+      return action in [
+        'BOOTSTRAP_ADMIN',
+        'CREATE_ACCOUNT',
+        'UPDATE_ACCOUNT',
+        'SUSPEND_ACCOUNT',
+        'ACTIVATE_ACCOUNT',
+        'RESET_PASSWORD',
+        'DELETE_ACCOUNT',
+        'CREATE_SHIFT',
+        'UPDATE_SHIFT',
+        'DELETE_SHIFT',
+        'CREATE_INVENTORY_ITEM',
+        'UPDATE_INVENTORY_ITEM',
+        'DELETE_INVENTORY_ITEM',
+        'STOCK_SUPPLY',
+        'STOCK_WASTE',
+        'STOCK_ADJUSTMENT',
+        'CREATE_CATEGORY',
+        'DELETE_CATEGORY',
+        'CREATE_PRODUCT',
+        'UPDATE_PRODUCT',
+        'DELETE_PRODUCT',
+        'REQUEST_CANCEL',
+        'APPROVE_CANCEL',
+        'REJECT_CANCEL',
+        'CANCEL_ORDER',
+        'SEED_DEMO_DATA',
+        'UPDATE_WIFI_SETTINGS',
+        'MANUAL_ATTENDANCE_CREATE',
+        'MANUAL_ATTENDANCE_UPDATE',
+        'MANUAL_ATTENDANCE_DELETE',
+        'GENERATE_PAYROLL_DRAFTS',
+        'UPDATE_PAYROLL_DRAFT',
+        'APPROVE_PAYROLL',
+        'UNAPPROVE_PAYROLL',
+        'PAY_PAYROLL',
+        'CANCEL_PAYROLL_PAYMENT',
+        'CREATE_ADVANCE',
+        'UPDATE_ADVANCE_INSTALLMENT',
+        'DEFER_ADVANCE_MONTH',
+        'CLOSE_ADVANCE',
+        'APPROVE_ADVANCE_REQUEST',
+        'REJECT_ADVANCE_REQUEST',
+        'SEED_PAYROLL_DEMO',
+        'CREATE_EXPENSE_CATEGORY',
+        'UPDATE_EXPENSE_CATEGORY',
+        'CREATE_EXPENSE',
+        'UPDATE_EXPENSE',
+        'DELETE_EXPENSE',
+        'CREATE_RECURRING_EXPENSE',
+        'UPDATE_RECURRING_EXPENSE',
+        'DELETE_RECURRING_EXPENSE',
+        'AUTO_GENERATE_RECURRING_EXPENSE',
+        'SEED_EXPENSES_DEMO',
+        'CREATE_SHIFT_CLOSING',
+        'UPDATE_SHIFT_CLOSING',
+        'REBUILD_DAILY_SUMMARIES',
+        'EXPORT_BACKUP'
+      ];
+    }
+
+    // --- Phase 5 Validation Blueprints (Expenses, Categories, Recurring, Daily Summaries) ---
+    function isValidExpenseCategory(data, targetCatId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'nameAr', 'nameEn', 'nameFr',
+          'isHidden', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'nameAr', 'nameEn', 'nameFr',
+          'isHidden', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetCatId
+        && isValidCafeId(data.cafeId)
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 60
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 60
+        && data.nameFr is string && data.nameFr.size() >= 1 && data.nameFr.size() <= 60
+        && data.isHidden is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, targetExpenseId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'amount', 'expenseDate', 'monthKey',
+          'categoryId', 'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
+          'description', 'supplier', 'receiptUrl', 'recurringId', 'editReason',
+          'createdBy', 'createdByUsername', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'amount', 'expenseDate', 'monthKey',
+          'categoryId', 'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
+          'description', 'supplier', 'receiptUrl', 'recurringId', 'editReason',
+          'createdBy', 'createdByUsername', 'createdAt', 'updatedAt'
+        ])
+        && isValidPayrollId(data.id) && data.id == targetExpenseId
+        && isValidCafeId(data.cafeId)
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 10000000
+        && isValidDateKey(data.expenseDate)
+        && isValidMonthKey(data.monthKey)
+        && data.monthKey == data.expenseDate[0:7]
+        && isValidId(data.categoryId)
+        && data.categoryNameAr is string && data.categoryNameAr.size() >= 1 && data.categoryNameAr.size() <= 60
+        && data.categoryNameEn is string && data.categoryNameEn.size() >= 1 && data.categoryNameEn.size() <= 60
+        && data.categoryNameFr is string && data.categoryNameFr.size() >= 1 && data.categoryNameFr.size() <= 60
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && data.supplier is string && data.supplier.size() <= 120
+        && data.receiptUrl is string && data.receiptUrl.size() <= 1500
+        && data.recurringId is string && data.recurringId.size() <= 128
+        && (data.recurringId == '' || isValidId(data.recurringId))
+        && data.editReason is string && data.editReason.size() <= 300
+        && isValidId(data.createdBy)
+        && data.createdByUsername is string && data.createdByUsername.size() >= 1 && data.createdByUsername.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecurringExpense(data, targetRecId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'title', 'amount', 'dayOfMonth',
+          'categoryId', 'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
+          'supplier', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'title', 'amount', 'dayOfMonth',
+          'categoryId', 'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
+          'supplier', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetRecId
+        && isValidCafeId(data.cafeId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 10000000
+        && data.dayOfMonth is int && data.dayOfMonth >= 1 && data.dayOfMonth <= 31
+        && isValidId(data.categoryId)
+        && data.categoryNameAr is string && data.categoryNameAr.size() >= 1 && data.categoryNameAr.size() <= 60
+        && data.categoryNameEn is string && data.categoryNameEn.size() >= 1 && data.categoryNameEn.size() <= 60
+        && data.categoryNameFr is string && data.categoryNameFr.size() >= 1 && data.categoryNameFr.size() <= 60
+        && data.supplier is string && data.supplier.size() <= 120
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailySummary(data, targetSummaryId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'dateKey', 'monthKey',
+          'completedOrdersCount', 'cancelledOrdersCount',
+          'totalSales', 'cancelledAmount', 'totalCost', 'totalItemsSold',
+          'lastOrderId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'dateKey', 'monthKey',
+          'completedOrdersCount', 'cancelledOrdersCount',
+          'totalSales', 'cancelledAmount', 'totalCost', 'totalItemsSold',
+          'lastOrderId', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetSummaryId
+        && isValidCafeId(data.cafeId)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.id == (data.cafeId + '_' + data.dateKey)
+        && data.monthKey == data.dateKey[0:7]
+        && data.completedOrdersCount is int && data.completedOrdersCount >= 0 && data.completedOrdersCount <= 1000000
+        && data.cancelledOrdersCount is int && data.cancelledOrdersCount >= 0 && data.cancelledOrdersCount <= 1000000
+        && (data.totalSales is int || data.totalSales is float) && data.totalSales >= 0 && data.totalSales <= 100000000
+        && (data.cancelledAmount is int || data.cancelledAmount is float) && data.cancelledAmount >= 0 && data.cancelledAmount <= 100000000
+        && (data.totalCost is int || data.totalCost is float) && data.totalCost >= 0 && data.totalCost <= 100000000
+        && data.totalItemsSold is int && data.totalItemsSold >= 0 && data.totalItemsSold <= 10000000
+        && data.lastOrderId is string && data.lastOrderId.size() <= 128
+        && (data.lastOrderId == '' || isValidId(data.lastOrderId))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, targetLogId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'action', 'targetUid', 'targetUsername',
+          'performedByUid', 'performedByUsername', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'action', 'targetUid', 'targetUsername',
+          'performedByUid', 'performedByUsername', 'details', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == targetLogId
+        && isValidCafeId(data.cafeId)
+        && isValidAuditAction(data.action)
+        && data.targetUid is string && data.targetUid.size() <= 180
+        && data.targetUsername is string && data.targetUsername.size() <= 100
+        && isValidId(data.performedByUid)
+        && data.performedByUid == request.auth.uid
+        && data.performedByUsername is string && data.performedByUsername.size() >= 1 && data.performedByUsername.size() <= 60
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // --- Phase 6 Validation Blueprints (Shift Closing & Notifications) ---
+    function isValidShiftClosing(data, targetClosingId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'dateKey', 'monthKey', 'shiftId', 'shiftKey', 'shiftName',
+          'workerUid', 'workerUsername', 'workerFullName',
+          'expectedCash', 'actualCash', 'difference', 'ordersCount', 'note',
+          'isAdminEdited', 'editReason', 'editedByUid', 'editedByUsername',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'dateKey', 'monthKey', 'shiftId', 'shiftKey', 'shiftName',
+          'workerUid', 'workerUsername', 'workerFullName',
+          'expectedCash', 'actualCash', 'difference', 'ordersCount', 'note',
+          'isAdminEdited', 'editReason', 'editedByUid', 'editedByUsername',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidCompositeId(data.id) && data.id == targetClosingId
+        && isValidCafeId(data.cafeId)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.monthKey == data.dateKey[0:7]
+        && data.shiftId is string && data.shiftId.size() <= 128
+        && (data.shiftId == '' || isValidId(data.shiftId))
+        && isValidCompositeId(data.shiftKey)
+        && data.id == (data.cafeId + '_' + data.shiftKey + '_' + data.dateKey)
+        && data.shiftName is string && data.shiftName.size() <= 60
+        && isValidId(data.workerUid)
+        && data.workerUsername is string && data.workerUsername.size() >= 1 && data.workerUsername.size() <= 60
+        && data.workerFullName is string && data.workerFullName.size() >= 1 && data.workerFullName.size() <= 100
+        && (data.expectedCash is int || data.expectedCash is float) && data.expectedCash >= 0 && data.expectedCash <= 10000000
+        && (data.actualCash is int || data.actualCash is float) && data.actualCash >= 0 && data.actualCash <= 10000000
+        && (data.difference is int || data.difference is float) && data.difference >= -10000000 && data.difference <= 10000000
+        && math.abs(data.difference - (data.actualCash - data.expectedCash)) < 0.002
+        && data.ordersCount is int && data.ordersCount >= 0 && data.ordersCount <= 1000000
+        && data.note is string && data.note.size() <= 300
+        && data.isAdminEdited is bool
+        && data.editReason is string && data.editReason.size() <= 300
+        && data.editedByUid is string && data.editedByUid.size() <= 128
+        && data.editedByUsername is string && data.editedByUsername.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, targetNotifId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'recipientRole', 'recipientUid', 'type', 'targetTab',
+          'referenceId', 'actorName', 'itemName', 'amount', 'orderNumber',
+          'monthKey', 'dateKey', 'decision', 'isRead', 'createdByUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'recipientRole', 'recipientUid', 'type', 'targetTab',
+          'referenceId', 'actorName', 'itemName', 'amount', 'orderNumber',
+          'monthKey', 'dateKey', 'decision', 'isRead', 'createdByUid', 'createdAt'
+        ])
+        && isValidCompositeId(data.id) && data.id == targetNotifId
+        && isValidCafeId(data.cafeId)
+        && data.recipientRole in ['admin', 'worker']
+        && data.recipientUid is string && data.recipientUid.size() <= 128
+        && (data.recipientRole == 'admin' || isValidId(data.recipientUid))
+        && data.type in [
+          'cancel_request', 'advance_request', 'low_stock', 'negative_stock',
+          'forgot_checkout', 'shift_closing_diff',
+          'cancel_reviewed', 'advance_reviewed', 'payroll_approved'
+        ]
+        && data.targetTab in [
+          'cancellations', 'advanceRequests', 'inventory', 'attendance',
+          'shiftClosings', 'orders', 'payroll'
+        ]
+        && data.referenceId is string && data.referenceId.size() <= 180
+        && data.actorName is string && data.actorName.size() <= 100
+        && data.itemName is string && data.itemName.size() <= 100
+        && (data.amount is int || data.amount is float) && data.amount >= -10000000 && data.amount <= 10000000
+        && data.orderNumber is int && data.orderNumber >= 0 && data.orderNumber <= 1000000
+        && data.monthKey is string && data.monthKey.size() <= 7
+        && data.dateKey is string && data.dateKey.size() <= 10
+        && data.decision is string && data.decision.size() <= 32
+        && data.isRead is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Cross-Document & Relational Verification Helpers ---
+    function matchesSaleMovement(itemId, existingUnit, qtyDiff, movData) {
+      return movData.type == 'sale'
+        && movData.performedByUid == request.auth.uid
+        && movData.itemId == itemId
+        && movData.unit == existingUnit
+        && math.abs(qtyDiff + movData.quantityDelta) < 0.002;
+    }
+
+    function matchesOrderForSummaryCreate(data, ord) {
+      return ord.workerUid == request.auth.uid
+        && ord.dateKey == data.dateKey
+        && ord.status == 'completed'
+        && math.abs(data.totalSales - ord.totalAmount) < 0.002
+        && math.abs(data.totalCost - ord.totalCost) < 0.002;
+    }
+
+    function matchesOrderForSummaryUpdate(data, prev, ord) {
+      return ord.workerUid == request.auth.uid
+        && ord.dateKey == data.dateKey
+        && ord.status == 'completed'
+        && math.abs(data.totalSales - (prev.totalSales + ord.totalAmount)) < 0.002
+        && math.abs((data.totalCost - prev.totalCost) - ord.totalCost) < 0.002;
+    }
+
+    function matchesAttendanceShift(attData, shiftData) {
+      return shiftData.cafeId == attData.cafeId
+        && attData.shiftStartTime == shiftData.startTime
+        && attData.shiftEndTime == shiftData.endTime;
+    }
+
+    function matchesAttendanceWifi(attData, settingsData) {
+      return (
+        attData.verificationMethod == 'wifi_capacitor'
+        && attData.isMock == false
+        && ({'ssid': attData.ssid, 'bssid': attData.bssid.upper()} in settingsData.allowedNetworks)
+      ) || (
+        attData.verificationMethod == 'wifi_mock'
+        && attData.isMock == true
+        && settingsData.mockModeEnabled == true
+      );
+    }
+
+    function checkWorkerAttendanceCreate(attData, userData, settingsData) {
+      return userData.status == 'active'
+        && attData.workerUid == request.auth.uid
+        && attData.cafeId == userData.cafeId
+        && attData.shiftId == userData.shiftId
+        && matchesAttendanceWifi(attData, settingsData);
+    }
+
+    // --- Collection Rules ---
+
+    match /system/{docId} {
+      allow get: if isValidId(docId) && docId == 'bootstrap';
+      allow list: if false;
+      allow create: if isValidId(docId)
+        && docId == 'bootstrap'
+        && isSignedIn()
+        && isNotBootstrapped()
+        && isValidBootstrap(incoming())
+        && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid));
+      allow update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(uid)
+        && isSignedIn()
+        && uid == request.auth.uid
+        && isNotBootstrapped()
+        && isValidAdminMarker(incoming(), uid)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/system/bootstrap);
+      allow update, delete: if false;
+    }
+
+    match /cafes/{cafeId} {
+      allow get: if isValidCafeId(cafeId) && isActiveUser();
+      allow list: if false;
+      allow create: if isValidCafeId(cafeId)
+        && isSignedIn()
+        && isNotBootstrapped()
+        && isValidCafe(incoming(), cafeId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/system/bootstrap);
+      allow update: if isValidCafeId(cafeId)
+        && isAdmin()
+        && isValidCafe(incoming(), cafeId)
+        && incoming().cafeId == existing().cafeId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /cafeSettings/{cafeId} {
+      allow get: if isValidCafeId(cafeId) && isActiveUser();
+      allow list: if false;
+      allow create: if isValidCafeId(cafeId)
+        && isSignedIn()
+        && isValidCafeSettings(incoming(), cafeId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isNotBootstrapped() && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        );
+      allow update: if isValidCafeId(cafeId)
+        && isAdmin()
+        && isValidCafeSettings(incoming(), cafeId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && (
+          (
+            isNotBootstrapped()
+            && userId == request.auth.uid
+            && incoming().role == 'admin'
+            && incoming().status == 'active'
+            && incoming().shiftId == ''
+            && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+          )
+          ||
+          (
+            isAdmin()
+            && incoming().role == 'worker'
+            && (incoming().shiftId == '' || exists(/databases/$(database)/documents/shifts/$(incoming().shiftId)))
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().cafeId == existing().cafeId
+        && incoming().username == existing().username
+        && incoming().role == existing().role
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().shiftId == '' || exists(/databases/$(database)/documents/shifts/$(incoming().shiftId)))
+        && !(userId == request.auth.uid && incoming().status != 'active')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'phone', 'monthlySalary', 'shiftId', 'restDays', 'status', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && userId != request.auth.uid
+        && existing().role == 'worker';
+    }
+
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId) && isActiveUser();
+      allow list: if isAdmin();
+      allow create: if isValidId(shiftId)
+        && isAdmin()
+        && isValidShift(incoming(), shiftId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(shiftId)
+        && isAdmin()
+        && isValidShift(incoming(), shiftId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startTime', 'endTime', 'updatedAt']);
+      allow delete: if isValidId(shiftId) && isAdmin();
+    }
+
+    match /inventory/{itemId} {
+      allow get, list: if isActiveUser();
+      allow create: if isValidId(itemId)
+        && isAdmin()
+        && isValidInventoryItem(incoming(), itemId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId)
+        && isValidInventoryItem(incoming(), itemId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          ||
+          (
+            isActiveUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['currentQty', 'lastMovementId', 'updatedAt'])
+            && incoming().currentQty < existing().currentQty
+            && incoming().lastMovementId != ''
+            && existsAfter(/databases/$(database)/documents/stockMovements/$(incoming().lastMovementId))
+            && matchesSaleMovement(
+              itemId,
+              existing().unit,
+              existing().currentQty - incoming().currentQty,
+              getAfter(/databases/$(database)/documents/stockMovements/$(incoming().lastMovementId)).data
+            )
+          )
+        );
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /stockMovements/{movementId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(movementId)
+        && isValidStockMovement(incoming(), movementId)
+        && incoming().performedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          ||
+          (
+            isActiveUser()
+            && incoming().type == 'sale'
+            && incoming().quantityDelta < 0
+            && incoming().orderId != ''
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.workerUid == request.auth.uid
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      allow get, list: if isActiveUser();
+      allow create: if isValidId(categoryId)
+        && isAdmin()
+        && isValidCategory(incoming(), categoryId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId)
+        && isAdmin()
+        && isValidCategory(incoming(), categoryId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameAr', 'nameEn', 'nameFr', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /products/{productId} {
+      allow get, list: if isActiveUser();
+      allow create: if isValidId(productId)
+        && isAdmin()
+        && isValidProduct(incoming(), productId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId)
+        && isAdmin()
+        && isValidProduct(incoming(), productId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nameAr', 'nameEn', 'nameFr', 'categoryId', 'price',
+          'imageUrl', 'isActive', 'recipe', 'computedCost', 'updatedAt'
+        ]);
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isActiveUser();
+      allow list: if isAdmin();
+      allow create: if isValidId(counterId)
+        && isActiveUser()
+        && isValidCounter(incoming(), counterId)
+        && incoming().seq == 1
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.workerUid == request.auth.uid;
+      allow update: if isValidId(counterId)
+        && isActiveUser()
+        && isValidCounter(incoming(), counterId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().dateKey == existing().dateKey
+        && incoming().seq == existing().seq + 1
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seq', 'lastOrderId', 'updatedAt'])
+        && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.workerUid == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin()
+        || (isActiveUser() && (
+          existing().workerUid == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId != ''
+            && existing().shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+          )
+        ))
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && (
+          resource.data.workerUid == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId != ''
+            && resource.data.shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+          )
+        )
+      );
+      allow create: if isValidId(orderId)
+        && isActiveUser()
+        && isValidOrder(incoming(), orderId)
+        && 'totalCost' in incoming()
+        && 'costAtSale' in incoming().items[0]
+        && orderItemsMatchCatalog(incoming().items, incoming().totalAmount, incoming().cafeId)
+        && incoming().workerUid == request.auth.uid
+        && incoming().status == 'completed'
+        && incoming().cancelReason == ''
+        && incoming().cancelledByUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isAdmin()
+        && isValidOrder(incoming(), orderId)
+        && existing().status == 'completed'
+        && incoming().status == 'cancelled'
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().dateKey == existing().dateKey
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().items == existing().items
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().workerUid == existing().workerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().cancelledByUid == request.auth.uid
+        && incoming().cancelReason.size() >= 2
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'cancelReason', 'cancelledByUid', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cancelRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() || (isActiveUser() && existing().requestedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isActiveUser() && resource.data.requestedByUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isActiveUser()
+        && isValidCancelRequest(incoming(), requestId)
+        && incoming().requestedByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByUsername == ''
+        && incoming().reviewNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'completed';
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidCancelRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().orderId == existing().orderId
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().orderTotal == existing().orderTotal
+        && incoming().reason == existing().reason
+        && incoming().requestedByUid == existing().requestedByUid
+        && incoming().requestedByUsername == existing().requestedByUsername
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedByUid', 'reviewedByUsername', 'reviewNote', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /attendanceLocks/{workerUid} {
+      allow get: if isValidId(workerUid) && (
+        isAdmin() || (isActiveUser() && request.auth.uid == workerUid)
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(workerUid)
+        && isValidAttendanceLock(incoming(), workerUid)
+        && (
+          isAdmin()
+          || (
+            isActiveUser()
+            && request.auth.uid == workerUid
+            && incoming().checkInAt == request.time
+            && !exists(/databases/$(database)/documents/attendanceLocks/$(workerUid))
+            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().attendanceId))
+          )
+        );
+      allow update: if isValidId(workerUid)
+        && isAdmin()
+        && isValidAttendanceLock(incoming(), workerUid);
+      allow delete: if isValidId(workerUid) && (
+        isAdmin()
+        || (
+          isActiveUser()
+          && request.auth.uid == workerUid
+          && exists(/databases/$(database)/documents/attendanceLocks/$(workerUid))
+          && existsAfter(/databases/$(database)/documents/attendance/$(existing().attendanceId))
+          && getAfter(/databases/$(database)/documents/attendance/$(existing().attendanceId)).data.checkOutAt != null
+        )
+      );
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && (
+        isAdmin() || (isActiveUser() && existing().workerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.workerUid == request.auth.uid
+      );
+      allow create: if isValidId(attendanceId)
+        && isValidAttendance(incoming(), attendanceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && exists(/databases/$(database)/documents/cafeSettings/$(incoming().cafeId))
+            && checkWorkerAttendanceCreate(
+              incoming(),
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data,
+              get(/databases/$(database)/documents/cafeSettings/$(incoming().cafeId)).data
+            )
+            && (
+              (incoming().shiftId == '' && incoming().shiftStartTime == '' && incoming().shiftEndTime == '')
+              || (
+                incoming().shiftId != ''
+                && exists(/databases/$(database)/documents/shifts/$(incoming().shiftId))
+                && matchesAttendanceShift(incoming(), get(/databases/$(database)/documents/shifts/$(incoming().shiftId)).data)
+              )
+            )
+            && incoming().checkOutAt == null
+            && incoming().checkInAt == request.time
+            && incoming().ssid != ''
+            && incoming().bssid != ''
+            && incoming().bssid == incoming().bssid.upper()
+            && incoming().isManualEdit == false
+            && incoming().manualEditReason == ''
+            && incoming().editedByUid == ''
+            && incoming().editedByUsername == ''
+            && !exists(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid)).data.attendanceId == attendanceId
+          )
+          ||
+          (
+            isAdmin()
+            && incoming().isManualEdit == true
+            && incoming().manualEditReason.size() >= 2
+            && incoming().editedByUid == request.auth.uid
+            && incoming().editedByUsername != ''
+          )
+        );
+      allow update: if isValidId(attendanceId)
+        && isValidAttendance(incoming(), attendanceId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().workerUid == existing().workerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isActiveUser()
+            && existing().workerUid == request.auth.uid
+            && existing().checkOutAt == null
+            && incoming().checkOutAt == request.time
+            && math.abs(incoming().workedMinutes - ((request.time.toMillis() - existing().checkInAt.toMillis()) / 60000.0)) <= 1.0
+            && !existsAfter(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'checkOutAt', 'workedMinutes', 'earlyLeaveMinutes', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            isAdmin()
+            && incoming().isManualEdit == true
+            && incoming().manualEditReason.size() >= 2
+            && incoming().editedByUid == request.auth.uid
+            && incoming().editedByUsername != ''
+          )
+        );
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // --- Phase 4: Cash Advances, Advance Requests & Deterministic Payroll ---
+    match /advances/{advanceId} {
+      allow get: if isValidId(advanceId) && (
+        isAdmin() || (isActiveUser() && existing().workerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.workerUid == request.auth.uid
+      );
+      allow create: if isValidId(advanceId)
+        && isAdmin()
+        && isValidCashAdvance(incoming(), advanceId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(advanceId)
+        && isAdmin()
+        && isValidCashAdvance(incoming(), advanceId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().workerUid == existing().workerUid
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'remainingBalance', 'installmentAmount', 'installmentsCount',
+          'paidInstallmentsCount', 'deferredMonths', 'note', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(advanceId) && isAdmin();
+    }
+
+    match /advanceRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() || (isActiveUser() && existing().workerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.workerUid == request.auth.uid
+      );
+      allow create: if isValidId(requestId)
+        && isActiveUser()
+        && isValidAdvanceRequest(incoming(), requestId)
+        && incoming().workerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByUsername == ''
+        && incoming().reviewNote == ''
+        && incoming().createdAdvanceId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidAdvanceRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().workerUid == existing().workerUid
+        && incoming().amount == existing().amount
+        && incoming().installmentsCount == existing().installmentsCount
+        && incoming().reason == existing().reason
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedByUid', 'reviewedByUsername',
+          'reviewNote', 'createdAdvanceId', 'updatedAt'
+        ]);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /payroll/{payrollId} {
+      // Workers ONLY read approved/paid slips (never drafts), enforced via deterministic workerReadKey
+      allow get: if isValidPayrollId(payrollId) && (
+        isAdmin()
+        || (
+          isActiveUser()
+          && existing().workerUid == request.auth.uid
+          && existing().status in ['approved', 'paid']
+        )
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && (
+          resource.data.workerReadKey == (request.auth.uid + '_approved')
+          || resource.data.workerReadKey == (request.auth.uid + '_paid')
+        )
+      );
+      allow create: if isValidPayrollId(payrollId)
+        && isAdmin()
+        && isValidPayrollSlip(incoming(), payrollId)
+        && incoming().status == 'draft'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidPayrollId(payrollId)
+        && isAdmin()
+        && isValidPayrollSlip(incoming(), payrollId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().workerUid == existing().workerUid
+        && incoming().monthKey == existing().monthKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Draft edit / recalculation / approval
+          (
+            existing().status == 'draft'
+            && incoming().status in ['draft', 'approved']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workerReadKey', 'baseSalary', 'bonuses', 'deductions',
+              'attendanceBreakdown', 'advanceInstallments',
+              'totalBonuses', 'totalManualDeductions', 'attendanceDeductionAmount',
+              'totalAdvancesDeducted', 'carriedOverAdvanceAmount', 'netSalary',
+              'status', 'approvedByUid', 'approvedByUsername', 'approvedAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Approved -> Paid (Cash) OR Unapprove back to Draft
+          (
+            existing().status == 'approved'
+            && (
+              (
+                incoming().status == 'paid'
+                && incoming().paidByUid == request.auth.uid
+                && incoming().paidAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'workerReadKey', 'status', 'paidAt', 'paidByUid', 'paidByUsername', 'updatedAt'
+                ])
+              )
+              ||
+              (
+                incoming().status == 'draft'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'workerReadKey', 'status', 'approvedByUid', 'approvedByUsername', 'approvedAt', 'updatedAt'
+                ])
+              )
+            )
+          )
+          ||
+          // Paid -> Cancel payment with mandatory reason (reverts to draft & restores advances atomically)
+          (
+            existing().status == 'paid'
+            && incoming().status == 'draft'
+            && incoming().cancelPaymentReason.size() >= 2
+            && incoming().paidAt == null
+            && incoming().paidByUid == ''
+            && incoming().paidByUsername == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workerReadKey', 'status', 'approvedByUid', 'approvedByUsername', 'approvedAt',
+              'paidAt', 'paidByUid', 'paidByUsername', 'cancelPaymentReason', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidPayrollId(payrollId)
+        && isAdmin()
+        && existing().status == 'draft';
+    }
+
+    // --- Phase 5: Expenses, Expense Categories, Recurring Expenses & Daily Summaries ---
+    match /expenseCategories/{categoryId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(categoryId)
+        && isAdmin()
+        && isValidExpenseCategory(incoming(), categoryId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId)
+        && isAdmin()
+        && isValidExpenseCategory(incoming(), categoryId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nameAr', 'nameEn', 'nameFr', 'isHidden', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /expenses/{expenseId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidPayrollId(expenseId)
+        && isAdmin()
+        && isValidExpense(incoming(), expenseId)
+        && (incoming().recurringId == '' || expenseId == (incoming().recurringId + '_' + incoming().monthKey))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidPayrollId(expenseId)
+        && isAdmin()
+        && isValidExpense(incoming(), expenseId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().recurringId == existing().recurringId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdByUsername == existing().createdByUsername
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().editReason.size() >= 2
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'amount', 'expenseDate', 'monthKey', 'categoryId',
+          'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
+          'description', 'supplier', 'receiptUrl', 'editReason', 'updatedAt'
+        ]);
+      allow delete: if isValidPayrollId(expenseId) && isAdmin();
+    }
+
+    match /recurringExpenses/{recurringId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(recurringId)
+        && isAdmin()
+        && isValidRecurringExpense(incoming(), recurringId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recurringId)
+        && isAdmin()
+        && isValidRecurringExpense(incoming(), recurringId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'amount', 'dayOfMonth', 'categoryId',
+          'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
+          'supplier', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isValidId(recurringId) && isAdmin();
+    }
+
+    match /dailySummaries/{summaryId} {
+      allow get: if isValidId(summaryId) && isActiveUser();
+      allow list: if isAdmin();
+      allow create: if isValidId(summaryId)
+        && isValidDailySummary(incoming(), summaryId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isActiveUser()
+            && incoming().lastOrderId != ''
+            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && incoming().completedOrdersCount == 1
+            && incoming().cancelledOrdersCount == 0
+            && incoming().cancelledAmount == 0
+            && matchesOrderForSummaryCreate(
+              incoming(),
+              getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data
+            )
+          )
+        );
+      allow update: if isValidId(summaryId)
+        && isValidDailySummary(incoming(), summaryId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().dateKey == existing().dateKey
+        && incoming().monthKey == existing().monthKey
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isActiveUser()
+            && incoming().lastOrderId != ''
+            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && incoming().completedOrdersCount == existing().completedOrdersCount + 1
+            && incoming().cancelledOrdersCount == existing().cancelledOrdersCount
+            && incoming().cancelledAmount == existing().cancelledAmount
+            && incoming().totalCost >= existing().totalCost
+            && incoming().totalItemsSold > existing().totalItemsSold
+            && matchesOrderForSummaryUpdate(
+              incoming(),
+              existing(),
+              getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /auditLog/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidAuditLog(incoming(), logId)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (isActiveUser() && incoming().action == 'REQUEST_CANCEL')
+          || (
+            isActiveUser()
+            && incoming().action == 'CREATE_SHIFT_CLOSING'
+            && incoming().performedByUid == request.auth.uid
+            && isValidCompositeId(incoming().targetUid)
+            && existsAfter(/databases/$(database)/documents/shiftClosings/$(incoming().targetUid))
+            && getAfter(/databases/$(database)/documents/shiftClosings/$(incoming().targetUid)).data.workerUid == request.auth.uid
+          )
+          || (isNotBootstrapped() && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        );
+      allow update, delete: if false;
+    }
+
+    // --- Phase 6: Shift Closing & In-App Notifications ---
+    match /shiftClosings/{closingId} {
+      allow get: if isValidCompositeId(closingId) && (
+        isAdmin()
+        || (isActiveUser() && (
+          existing().workerUid == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId != ''
+            && existing().shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+          )
+        ))
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.workerUid == request.auth.uid
+      );
+      allow create: if isValidCompositeId(closingId)
+        && isActiveUser()
+        && isValidShiftClosing(incoming(), closingId)
+        && (
+          (incoming().shiftId == '' && incoming().shiftKey == ('worker_' + incoming().workerUid))
+          || (incoming().shiftId != '' && incoming().shiftKey == incoming().shiftId)
+        )
+        && (
+          isAdmin()
+          || (
+            incoming().workerUid == request.auth.uid
+            && incoming().shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+          )
+        )
+        && incoming().isAdminEdited == false
+        && incoming().editReason == ''
+        && incoming().editedByUid == ''
+        && incoming().editedByUsername == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidCompositeId(closingId)
+        && isAdmin()
+        && isValidShiftClosing(incoming(), closingId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().dateKey == existing().dateKey
+        && incoming().monthKey == existing().monthKey
+        && incoming().shiftId == existing().shiftId
+        && incoming().shiftKey == existing().shiftKey
+        && incoming().workerUid == existing().workerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().isAdminEdited == true
+        && incoming().editReason.size() >= 2
+        && incoming().editedByUid == request.auth.uid
+        && incoming().editedByUsername != ''
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'actualCash', 'difference', 'note',
+          'isAdminEdited', 'editReason', 'editedByUid', 'editedByUsername', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidCompositeId(notifId) && (
+        isAdmin()
+        || (
+          isActiveUser()
+          && existing().recipientRole == 'worker'
+          && existing().recipientUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin() || (
+        isActiveUser()
+        && resource.data.recipientRole == 'worker'
+        && resource.data.recipientUid == request.auth.uid
+      );
+      allow create: if isValidCompositeId(notifId)
+        && isValidNotification(incoming(), notifId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().isRead == false
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            isActiveUser()
+            && incoming().recipientRole == 'admin'
+            && incoming().type in ['cancel_request', 'advance_request', 'shift_closing_diff']
+          )
+        );
+      allow update: if isValidCompositeId(notifId)
+        && isValidNotification(incoming(), notifId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
+        && (
+          isAdmin()
+          || (
+            isActiveUser()
+            && existing().recipientRole == 'worker'
+            && existing().recipientUid == request.auth.uid
+          )
+        );
+      allow delete: if isValidCompositeId(notifId) && isAdmin();
+    }
+  }
+}

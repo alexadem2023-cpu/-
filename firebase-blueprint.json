@@ -1,0 +1,691 @@
+{
+  "entities": {
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "Publicly readable non-PII initialization flag indicating whether the initial admin has been set up.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "cafeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["initialized", "cafeId"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted lookup marker identifying admin accounts.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "cafeId", "createdAt"]
+    },
+    "Cafe": {
+      "title": "Cafe",
+      "description": "Single cafe configuration document with multi-tenant cafeId.",
+      "type": "object",
+      "properties": {
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "currency": { "type": "string", "enum": ["TND"] },
+        "paymentMethod": { "type": "string", "enum": ["cash_only"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeId", "name", "currency", "paymentMethod", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Cafe staff or admin account profile with optional weekly restDays.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "role": { "type": "string", "enum": ["admin", "worker"] },
+        "phone": { "type": "string", "maxLength": 24 },
+        "monthlySalary": { "type": "number" },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "restDays": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "cafeId", "fullName", "username", "role", "phone", "monthlySalary", "shiftId", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Work shift definition for the cafe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "startTime": { "type": "string", "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "endTime": { "type": "string", "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "name", "startTime", "endTime", "createdBy", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Raw ingredient or supply item in cafe inventory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "unit": { "type": "string", "enum": ["kg", "g", "L", "ml", "piece"] },
+        "currentQty": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "lastMovementId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "name", "unit", "currentQty", "minThreshold", "unitCost", "lastMovementId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Audit trail of every inventory quantity change.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["supply", "sale", "waste", "adjustment", "return"] },
+        "quantityDelta": { "type": "number" },
+        "unit": { "type": "string", "enum": ["kg", "g", "L", "ml", "piece"] },
+        "totalCost": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "movementDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "performedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "performedByUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "itemId", "itemName", "type", "quantityDelta", "unit", "totalCost", "supplier", "reason", "orderId", "movementDate", "performedByUid", "performedByUsername", "createdAt"]
+    },
+    "ProductCategory": {
+      "title": "ProductCategory",
+      "description": "Localized product category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nameFr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "nameAr", "nameEn", "nameFr", "sortOrder", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Sellable cafe menu item with localized names and inventory recipe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nameFr": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "price": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "isActive": { "type": "boolean" },
+        "recipe": { "type": "array" },
+        "computedCost": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "nameAr", "nameEn", "nameFr", "categoryId", "price", "imageUrl", "isActive", "recipe", "computedCost", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DailyCounter": {
+      "title": "DailyCounter",
+      "description": "Daily sequential order number counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "seq": { "type": "number" },
+        "lastOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "dateKey", "seq", "lastOrderId", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Cash-only customer order created atomically with stock deduction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "orderNumber": { "type": "number" },
+        "items": { "type": "array" },
+        "totalAmount": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "isOfflineOrder": { "type": "boolean" },
+        "paymentMethod": { "type": "string", "enum": ["cash"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["completed", "cancelled"] },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "cancelReason": { "type": "string", "maxLength": 300 },
+        "cancelledByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "dateKey", "orderNumber", "items", "totalAmount", "paymentMethod", "note", "status", "workerUid", "workerUsername", "shiftId", "cancelReason", "cancelledByUid", "createdAt", "updatedAt"]
+    },
+    "CancelRequest": {
+      "title": "CancelRequest",
+      "description": "Worker request to cancel an order, reviewed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "number" },
+        "orderTotal": { "type": "number" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestedByUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByUsername": { "type": "string", "maxLength": 60 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "orderId", "orderNumber", "orderTotal", "reason", "status", "requestedByUid", "requestedByUsername", "reviewedByUid", "reviewedByUsername", "reviewNote", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable audit log entry tracking account, shift, inventory, product, order, attendance, payroll, and advance actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": [
+            "BOOTSTRAP_ADMIN",
+            "CREATE_ACCOUNT",
+            "UPDATE_ACCOUNT",
+            "SUSPEND_ACCOUNT",
+            "ACTIVATE_ACCOUNT",
+            "RESET_PASSWORD",
+            "DELETE_ACCOUNT",
+            "CREATE_SHIFT",
+            "UPDATE_SHIFT",
+            "DELETE_SHIFT",
+            "CREATE_INVENTORY_ITEM",
+            "UPDATE_INVENTORY_ITEM",
+            "DELETE_INVENTORY_ITEM",
+            "STOCK_SUPPLY",
+            "STOCK_WASTE",
+            "STOCK_ADJUSTMENT",
+            "CREATE_CATEGORY",
+            "DELETE_CATEGORY",
+            "CREATE_PRODUCT",
+            "UPDATE_PRODUCT",
+            "DELETE_PRODUCT",
+            "REQUEST_CANCEL",
+            "APPROVE_CANCEL",
+            "REJECT_CANCEL",
+            "CANCEL_ORDER",
+            "SEED_DEMO_DATA",
+            "UPDATE_WIFI_SETTINGS",
+            "MANUAL_ATTENDANCE_CREATE",
+            "MANUAL_ATTENDANCE_UPDATE",
+            "MANUAL_ATTENDANCE_DELETE",
+            "GENERATE_PAYROLL_DRAFTS",
+            "UPDATE_PAYROLL_DRAFT",
+            "APPROVE_PAYROLL",
+            "UNAPPROVE_PAYROLL",
+            "PAY_PAYROLL",
+            "CANCEL_PAYROLL_PAYMENT",
+            "CREATE_ADVANCE",
+            "UPDATE_ADVANCE_INSTALLMENT",
+            "DEFER_ADVANCE_MONTH",
+            "CLOSE_ADVANCE",
+            "APPROVE_ADVANCE_REQUEST",
+            "REJECT_ADVANCE_REQUEST",
+            "SEED_PAYROLL_DEMO",
+            "CREATE_EXPENSE_CATEGORY",
+            "UPDATE_EXPENSE_CATEGORY",
+            "CREATE_EXPENSE",
+            "UPDATE_EXPENSE",
+            "DELETE_EXPENSE",
+            "CREATE_RECURRING_EXPENSE",
+            "UPDATE_RECURRING_EXPENSE",
+            "DELETE_RECURRING_EXPENSE",
+            "AUTO_GENERATE_RECURRING_EXPENSE",
+            "SEED_EXPENSES_DEMO",
+            "CREATE_SHIFT_CLOSING",
+            "UPDATE_SHIFT_CLOSING",
+            "REBUILD_DAILY_SUMMARIES",
+            "EXPORT_BACKUP"
+          ]
+        },
+        "targetUid": { "type": "string", "maxLength": 180 },
+        "targetUsername": { "type": "string", "maxLength": 100 },
+        "performedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "performedByUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "action", "targetUid", "targetUsername", "performedByUid", "performedByUsername", "details", "createdAt"]
+    },
+    "CafeAttendanceSettings": {
+      "title": "CafeAttendanceSettings",
+      "description": "Admin-managed approved Wi-Fi networks, attendance tolerance, mock mode, and automatic payroll attendance deduction settings.",
+      "type": "object",
+      "properties": {
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedNetworks": { "type": "array" },
+        "lateToleranceMinutes": { "type": "number" },
+        "earlyLeaveToleranceMinutes": { "type": "number" },
+        "mockModeEnabled": { "type": "boolean" },
+        "autoAttendanceDeductionEnabled": { "type": "boolean" },
+        "latePenaltyPerMinute": { "type": "number" },
+        "absencePenaltyPerDay": { "type": "number" },
+        "shiftClosingDiffThreshold": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeId", "allowedNetworks", "lateToleranceMinutes", "earlyLeaveToleranceMinutes", "mockModeEnabled", "updatedBy", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Server-timestamped worker attendance log with Wi-Fi proof and payroll readiness metrics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workerFullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "shiftName": { "type": "string", "maxLength": 60 },
+        "shiftStartTime": { "type": "string", "maxLength": 5 },
+        "shiftEndTime": { "type": "string", "maxLength": 5 },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "checkInAt": { "type": "string", "format": "date-time" },
+        "checkOutAt": { "type": "string", "format": "date-time" },
+        "verificationMethod": { "type": "string", "enum": ["wifi_mock", "wifi_capacitor", "manual_admin"] },
+        "ssid": { "type": "string", "maxLength": 64 },
+        "bssid": { "type": "string", "maxLength": 32 },
+        "isMock": { "type": "boolean" },
+        "lateMinutes": { "type": "number" },
+        "earlyLeaveMinutes": { "type": "number" },
+        "workedMinutes": { "type": "number" },
+        "isManualEdit": { "type": "boolean" },
+        "manualEditReason": { "type": "string", "maxLength": 300 },
+        "editedByUid": { "type": "string", "maxLength": 128 },
+        "editedByUsername": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "workerUid", "workerUsername", "workerFullName", "shiftId", "shiftName", "shiftStartTime", "shiftEndTime", "dateKey", "monthKey", "checkInAt", "checkOutAt", "verificationMethod", "ssid", "bssid", "isMock", "lateMinutes", "earlyLeaveMinutes", "workedMinutes", "isManualEdit", "manualEditReason", "editedByUid", "editedByUsername", "createdAt", "updatedAt"]
+    },
+    "AttendanceLock": {
+      "title": "AttendanceLock",
+      "description": "Atomic marker preventing multiple concurrent open attendance check-ins per worker.",
+      "type": "object",
+      "properties": {
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attendanceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "checkInAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerUid", "cafeId", "attendanceId", "checkInAt"]
+    },
+    "CashAdvance": {
+      "title": "CashAdvance",
+      "description": "Worker cash advance tracked with monthly installments, remaining balance, and deferred months.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workerFullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "totalAmount": { "type": "number" },
+        "remainingBalance": { "type": "number" },
+        "installmentAmount": { "type": "number" },
+        "installmentsCount": { "type": "number" },
+        "paidInstallmentsCount": { "type": "number" },
+        "advanceDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "deferredMonths": { "type": "array" },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "workerUid", "workerUsername", "workerFullName", "totalAmount", "remainingBalance", "installmentAmount", "installmentsCount", "paidInstallmentsCount", "advanceDate", "deferredMonths", "note", "status", "requestId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdvanceRequest": {
+      "title": "AdvanceRequest",
+      "description": "Worker cash advance request reviewed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workerFullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "installmentsCount": { "type": "number" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByUsername": { "type": "string", "maxLength": 60 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAdvanceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "workerUid", "workerUsername", "workerFullName", "amount", "installmentsCount", "reason", "status", "reviewedByUid", "reviewedByUsername", "reviewNote", "createdAdvanceId", "createdAt", "updatedAt"]
+    },
+    "PayrollSlip": {
+      "title": "PayrollSlip",
+      "description": "Monthly deterministic worker payroll slip (id = workerUid_monthKey).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workerFullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "workerReadKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "baseSalary": { "type": "number" },
+        "bonuses": { "type": "array" },
+        "deductions": { "type": "array" },
+        "attendanceBreakdown": { "type": "object" },
+        "advanceInstallments": { "type": "array" },
+        "totalBonuses": { "type": "number" },
+        "totalManualDeductions": { "type": "number" },
+        "attendanceDeductionAmount": { "type": "number" },
+        "totalAdvancesDeducted": { "type": "number" },
+        "carriedOverAdvanceAmount": { "type": "number" },
+        "netSalary": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "approved", "paid"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByUsername": { "type": "string", "maxLength": 60 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "paidByUid": { "type": "string", "maxLength": 128 },
+        "paidByUsername": { "type": "string", "maxLength": 60 },
+        "paymentMethod": { "type": "string", "enum": ["cash"] },
+        "cancelPaymentReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "workerUid", "workerUsername", "workerFullName", "monthKey", "workerReadKey", "baseSalary", "bonuses", "deductions", "attendanceBreakdown", "advanceInstallments", "totalBonuses", "totalManualDeductions", "attendanceDeductionAmount", "totalAdvancesDeducted", "carriedOverAdvanceAmount", "netSalary", "status", "approvedByUid", "approvedByUsername", "approvedAt", "paidAt", "paidByUid", "paidByUsername", "paymentMethod", "cancelPaymentReason", "createdAt", "updatedAt"]
+    },
+    "ExpenseCategory": {
+      "title": "ExpenseCategory",
+      "description": "Localized admin-managed expense category with hide/show support.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nameFr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isHidden": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "nameAr", "nameEn", "nameFr", "isHidden", "sortOrder", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational cafe expense record (manual or deterministic recurring instance).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "expenseDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryNameAr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "categoryNameEn": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "categoryNameFr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "receiptUrl": { "type": "string", "maxLength": 1500 },
+        "recurringId": { "type": "string", "maxLength": 128 },
+        "editReason": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "amount", "expenseDate", "monthKey", "categoryId", "categoryNameAr", "categoryNameEn", "categoryNameFr", "description", "supplier", "receiptUrl", "recurringId", "editReason", "createdBy", "createdByUsername", "createdAt", "updatedAt"]
+    },
+    "RecurringExpense": {
+      "title": "RecurringExpense",
+      "description": "Monthly recurring expense template generating deterministic expenses once per month.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "number" },
+        "dayOfMonth": { "type": "number" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryNameAr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "categoryNameEn": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "categoryNameFr": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "title", "amount", "dayOfMonth", "categoryId", "categoryNameAr", "categoryNameEn", "categoryNameFr", "supplier", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DailySummary": {
+      "title": "DailySummary",
+      "description": "Pre-aggregated daily sales, COGS, and cancellation metrics updated atomically on order creation and cancellation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "completedOrdersCount": { "type": "number" },
+        "cancelledOrdersCount": { "type": "number" },
+        "totalSales": { "type": "number" },
+        "cancelledAmount": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "totalItemsSold": { "type": "number" },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "dateKey", "monthKey", "completedOrdersCount", "cancelledOrdersCount", "totalSales", "cancelledAmount", "totalCost", "totalItemsSold", "lastOrderId", "updatedAt"]
+    },
+    "ShiftClosing": {
+      "title": "ShiftClosing",
+      "description": "End-of-shift cash reconciliation record (id = cafeId_shiftKey_dateKey) preventing duplicate closing per shift per day.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "shiftKey": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "shiftName": { "type": "string", "maxLength": 60 },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workerFullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "expectedCash": { "type": "number" },
+        "actualCash": { "type": "number" },
+        "difference": { "type": "number" },
+        "ordersCount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "isAdminEdited": { "type": "boolean" },
+        "editReason": { "type": "string", "maxLength": 300 },
+        "editedByUid": { "type": "string", "maxLength": 128 },
+        "editedByUsername": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "dateKey", "monthKey", "shiftId", "shiftKey", "shiftName", "workerUid", "workerUsername", "workerFullName", "expectedCash", "actualCash", "difference", "ordersCount", "note", "isAdminEdited", "editReason", "editedByUid", "editedByUsername", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification targeted to admin or specific worker with read status and navigation target.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientRole": { "type": "string", "enum": ["admin", "worker"] },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["cancel_request", "advance_request", "low_stock", "negative_stock", "forgot_checkout", "shift_closing_diff", "cancel_reviewed", "advance_reviewed", "payroll_approved"] },
+        "targetTab": { "type": "string", "enum": ["cancellations", "advanceRequests", "inventory", "attendance", "shiftClosings", "orders", "payroll"] },
+        "referenceId": { "type": "string", "maxLength": 180 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "itemName": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "orderNumber": { "type": "number" },
+        "monthKey": { "type": "string", "maxLength": 7 },
+        "dateKey": { "type": "string", "maxLength": 10 },
+        "decision": { "type": "string", "maxLength": 32 },
+        "isRead": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "recipientRole", "recipientUid", "type", "targetTab", "referenceId", "actorName", "itemName", "amount", "orderNumber", "monthKey", "dateKey", "decision", "isRead", "createdByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "System initialization status flag."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted admin role marker documents."
+    },
+    "/cafes/{cafeId}": {
+      "schema": { "$ref": "#/entities/Cafe" },
+      "description": "Cafe configuration and metadata."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Admin and worker account documents."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Cafe work shifts."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Raw materials and supplies inventory."
+    },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable stock movement history."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ProductCategory" },
+      "description": "Product categories."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Sellable products with recipes."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/DailyCounter" },
+      "description": "Daily sequential order number counters."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer cash orders."
+    },
+    "/cancelRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CancelRequest" },
+      "description": "Worker order cancellation requests."
+    },
+    "/auditLog/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable security, account, inventory, order, attendance, payroll, and advance audit log."
+    },
+    "/cafeSettings/{cafeId}": {
+      "schema": { "$ref": "#/entities/CafeAttendanceSettings" },
+      "description": "Admin-managed Wi-Fi, attendance tolerance, and payroll deduction settings."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Worker check-in/check-out records with server timestamps."
+    },
+    "/attendanceLocks/{workerUid}": {
+      "schema": { "$ref": "#/entities/AttendanceLock" },
+      "description": "Single open check-in lock per worker."
+    },
+    "/advances/{advanceId}": {
+      "schema": { "$ref": "#/entities/CashAdvance" },
+      "description": "Admin-issued cash advances and installment progress."
+    },
+    "/advanceRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AdvanceRequest" },
+      "description": "Worker cash advance requests reviewed by admin."
+    },
+    "/payroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/PayrollSlip" },
+      "description": "Deterministic monthly worker payroll slips (id = workerUid_monthKey)."
+    },
+    "/expenseCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ExpenseCategory" },
+      "description": "Localized admin-managed expense categories."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operational expenses (manual and recurring instances)."
+    },
+    "/recurringExpenses/{recurringId}": {
+      "schema": { "$ref": "#/entities/RecurringExpense" },
+      "description": "Monthly recurring expense templates."
+    },
+    "/dailySummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/DailySummary" },
+      "description": "Pre-aggregated daily sales and COGS summary documents."
+    },
+    "/shiftClosings/{closingId}": {
+      "schema": { "$ref": "#/entities/ShiftClosing" },
+      "description": "End-of-shift cash closings and discrepancies."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "In-app admin and worker notifications."
+    }
+  }
+}
