@@ -23,7 +23,7 @@ import {
   NotificationType,
   UserAccount,
 } from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {getTodayDateKey} from '../utils/units';
 
 function toDate(value: unknown): Date | null {
@@ -40,7 +40,7 @@ function isMissingIndexError(error: unknown): boolean {
 export function mapNotificationDoc(id: string, data: DocumentData): AppNotification {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     recipientRole: data.recipientRole === 'worker' ? 'worker' : 'admin',
     recipientUid: String(data.recipientUid || ''),
     type: (data.type as NotificationType) || 'cancel_request',
@@ -87,7 +87,7 @@ export function createNotificationDocRef(deterministicId?: string): DocumentRefe
 export function buildNotificationPayload(params: BuildNotificationParams) {
   return {
     id: params.id,
-    cafeId: params.cafeId || DEFAULT_CAFE_ID,
+    cafeId: requireCafeId(params.cafeId),
     recipientRole: params.recipientRole,
     recipientUid: (params.recipientUid || '').slice(0, 128),
     type: params.type,
@@ -111,6 +111,10 @@ export function subscribeToAdminNotifications(
   onData: (notifications: AppNotification[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'notifications';
   const qIndexed = query(
     collection(db, path),
@@ -166,13 +170,19 @@ export function subscribeToAdminNotifications(
 }
 
 export function subscribeToWorkerNotifications(
+  cafeId: string,
   workerUid: string,
   onData: (notifications: AppNotification[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId || !workerUid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'notifications';
   const qIndexed = query(
     collection(db, path),
+    where('cafeId', '==', cafeId),
     where('recipientRole', '==', 'worker'),
     where('recipientUid', '==', workerUid),
     orderBy('createdAt', 'desc'),
@@ -185,6 +195,7 @@ export function subscribeToWorkerNotifications(
   const attachFallback = () => {
     const qFallback = query(
       collection(db, path),
+      where('cafeId', '==', cafeId),
       where('recipientRole', '==', 'worker'),
       where('recipientUid', '==', workerUid)
     );
@@ -266,10 +277,10 @@ export async function syncOperationalAdminNotifications(params: {
   existingNotifications: AppNotification[];
 }): Promise<void> {
   const {adminUser, inventoryItems, attendanceRecords, existingNotifications} = params;
-  if (adminUser.role !== 'admin') return;
+  if (adminUser.role !== 'admin' || !adminUser.cafeId) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = adminUser.cafeId;
   const todayKey = getTodayDateKey();
   const existingIds = new Set(existingNotifications.map((n) => n.id));
   const nowMs = Date.now();
@@ -277,9 +288,11 @@ export async function syncOperationalAdminNotifications(params: {
   const pendingPayloads: ReturnType<typeof buildNotificationPayload>[] = [];
 
   for (const item of inventoryItems) {
+    if (item.cafeId && item.cafeId !== cafeId) continue;
     if (item.currentQty < 0) {
-      const notifId = `notif_negstock_${item.id}_${todayKey}`;
-      if (!existingIds.has(notifId)) {
+      const notifId = `notif_${cafeId}_negstock_${item.id}_${todayKey}`;
+      const legacyId = `notif_negstock_${item.id}_${todayKey}`;
+      if (!existingIds.has(notifId) && !existingIds.has(legacyId)) {
         pendingPayloads.push(
           buildNotificationPayload({
             id: notifId,
@@ -296,8 +309,9 @@ export async function syncOperationalAdminNotifications(params: {
         );
       }
     } else if (item.currentQty <= item.minThreshold) {
-      const notifId = `notif_lowstock_${item.id}_${todayKey}`;
-      if (!existingIds.has(notifId)) {
+      const notifId = `notif_${cafeId}_lowstock_${item.id}_${todayKey}`;
+      const legacyId = `notif_lowstock_${item.id}_${todayKey}`;
+      if (!existingIds.has(notifId) && !existingIds.has(legacyId)) {
         pendingPayloads.push(
           buildNotificationPayload({
             id: notifId,
@@ -317,12 +331,14 @@ export async function syncOperationalAdminNotifications(params: {
   }
 
   for (const att of attendanceRecords) {
+    if (att.cafeId && att.cafeId !== cafeId) continue;
     if (att.checkOutAt !== null || !att.checkInAt) continue;
     const elapsedMs = nowMs - att.checkInAt.getTime();
     if (elapsedMs < FOURTEEN_HOURS_MS) continue;
 
-    const notifId = `notif_forgot_${att.id}`;
-    if (!existingIds.has(notifId)) {
+    const notifId = `notif_${cafeId}_forgot_${att.id}`;
+    const legacyId = `notif_forgot_${att.id}`;
+    if (!existingIds.has(notifId) && !existingIds.has(legacyId)) {
       pendingPayloads.push(
         buildNotificationPayload({
           id: notifId,

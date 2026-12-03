@@ -1,15 +1,32 @@
 export type UserRole = 'admin' | 'worker';
 export type AccountStatus = 'active' | 'suspended';
+export type CafeStatus = 'active' | 'suspended';
 export type LanguageCode = 'ar' | 'en' | 'fr';
 export type ThemeMode = 'light' | 'dark';
 
 export interface Cafe {
   cafeId: string;
+  cafeCode: string;
   name: string;
   currency: 'TND';
   paymentMethod: 'cash_only';
+  status: CafeStatus;
+  isLegacyEmail: boolean;
   ownerUid: string;
   createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface OwnerAccount {
+  uid: string;
+  createdAt: Date | null;
+}
+
+export interface CafeCodeLookup {
+  cafeCode: string;
+  cafeId: string;
+  status: CafeStatus;
+  isLegacyEmail: boolean;
   updatedAt: Date | null;
 }
 
@@ -18,6 +35,7 @@ export interface UserAccount {
   cafeId: string;
   fullName: string;
   username: string;
+  email?: string;
   role: UserRole;
   phone: string;
   monthlySalary: number;
@@ -27,6 +45,14 @@ export interface UserAccount {
   createdBy: string;
   createdAt: Date | null;
   updatedAt: Date | null;
+}
+
+export interface AdminInvite {
+  email: string;
+  invitedBy: string;
+  createdAt: Date | null;
+  expiresAt: Date | null;
+  status: 'pending';
 }
 
 export interface Shift {
@@ -97,7 +123,13 @@ export type AuditAction =
   | 'CREATE_SHIFT_CLOSING'
   | 'UPDATE_SHIFT_CLOSING'
   | 'REBUILD_DAILY_SUMMARIES'
-  | 'EXPORT_BACKUP';
+  | 'EXPORT_BACKUP'
+  | 'CREATE_CAFE'
+  | 'UPDATE_CAFE'
+  | 'TOGGLE_CAFE_STATUS'
+  | 'CREATE_ADMIN_INVITE'
+  | 'CANCEL_ADMIN_INVITE'
+  | 'CLAIM_ADMIN_INVITE';
 
 export interface AuditLogEntry {
   id: string;

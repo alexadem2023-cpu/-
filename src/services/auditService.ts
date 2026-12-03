@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import {db, handleFirestoreError, OperationType} from '../config/firebase';
 import {AuditAction, AuditLogEntry, PaginatedResult} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 
 function toDate(value: unknown): Date | null {
   if (value instanceof Timestamp) return value.toDate();
@@ -33,7 +33,7 @@ function isMissingIndexError(error: unknown): boolean {
 export function mapAuditLogDoc(id: string, data: DocumentData): AuditLogEntry {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     action: data.action as AuditAction,
     targetUid: String(data.targetUid || ''),
     targetUsername: String(data.targetUsername || ''),
@@ -50,7 +50,7 @@ export function createAuditDocRef() {
 
 export function buildAuditPayload(params: {
   id: string;
-  cafeId?: string;
+  cafeId: string;
   action: AuditAction;
   targetUid: string;
   targetUsername: string;
@@ -60,10 +60,10 @@ export function buildAuditPayload(params: {
 }) {
   return {
     id: params.id,
-    cafeId: params.cafeId || DEFAULT_CAFE_ID,
+    cafeId: requireCafeId(params.cafeId),
     action: params.action,
-    targetUid: params.targetUid.slice(0, 128),
-    targetUsername: params.targetUsername.slice(0, 60),
+    targetUid: params.targetUid.slice(0, 256),
+    targetUsername: params.targetUsername.slice(0, 100),
     performedByUid: params.performedByUid,
     performedByUsername: params.performedByUsername.slice(0, 60),
     details: params.details.slice(0, 500),
@@ -76,6 +76,10 @@ export function subscribeToAuditLogs(
   onData: (entries: AuditLogEntry[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'auditLog';
   const qIndexed = query(
     collection(db, path),
@@ -131,6 +135,9 @@ export async function fetchAuditLogsPage(params: {
   cursor?: unknown | null;
 }): Promise<PaginatedResult<AuditLogEntry>> {
   const {cafeId, pageSize = 40, cursor = null} = params;
+  if (!cafeId) {
+    return {items: [], hasMore: false, lastDoc: null};
+  }
   const path = 'auditLog';
 
   try {

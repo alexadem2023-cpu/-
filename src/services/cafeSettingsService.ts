@@ -14,7 +14,7 @@ import {
   CafeAttendanceSettingsInput,
   UserAccount,
 } from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 import {normalizeBssid, normalizeSsid} from './wifiProvider';
 
@@ -23,15 +23,13 @@ function toDate(value: unknown): Date | null {
   return null;
 }
 
-export function createDefaultCafeSettings(
-  cafeId: string = DEFAULT_CAFE_ID
-): CafeAttendanceSettings {
+export function createDefaultCafeSettings(cafeId: string = ''): CafeAttendanceSettings {
   return {
     cafeId,
     allowedNetworks: [],
     lateToleranceMinutes: 10,
     earlyLeaveToleranceMinutes: 10,
-    mockModeEnabled: true,
+    mockModeEnabled: false,
     autoAttendanceDeductionEnabled: false,
     latePenaltyPerMinute: 0.05,
     absencePenaltyPerDay: 25,
@@ -72,7 +70,7 @@ export function mapCafeSettingsDoc(
         ? Math.max(0, Math.min(180, Math.round(data.earlyLeaveToleranceMinutes)))
         : 10,
     mockModeEnabled:
-      typeof data.mockModeEnabled === 'boolean' ? data.mockModeEnabled : true,
+      typeof data.mockModeEnabled === 'boolean' ? data.mockModeEnabled : false,
     autoAttendanceDeductionEnabled:
       typeof data.autoAttendanceDeductionEnabled === 'boolean'
         ? data.autoAttendanceDeductionEnabled
@@ -99,6 +97,10 @@ export function subscribeToCafeSettings(
   onData: (settings: CafeAttendanceSettings) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData(createDefaultCafeSettings(''));
+    return () => {};
+  }
   const path = `cafeSettings/${cafeId}`;
   return onSnapshot(
     doc(db, 'cafeSettings', cafeId),
@@ -123,7 +125,7 @@ export async function saveCafeSettings(
   adminUser: UserAccount,
   input: CafeAttendanceSettingsInput
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const cleanedNetworks: ApprovedWifiNetwork[] = input.allowedNetworks
     .map((n) => ({
       ssid: normalizeSsid(n.ssid).slice(0, 64),

@@ -55,6 +55,9 @@ export interface TranslationSchema {
     signInButton: string;
     signingIn: string;
     signOutButton: string;
+    googleSignInButton: string;
+    googleSigningIn: string;
+    orDivider: string;
     setupTitle: string;
     setupSubtitle: string;
     cafeNameLabel: string;
@@ -66,6 +69,14 @@ export interface TranslationSchema {
     createAdminButton: string;
     creatingAdmin: string;
     noSelfSignupNote: string;
+    cafeCodeLabel: string;
+    cafeCodePlaceholder: string;
+    cafeCodeHint: string;
+    cafeLoginTab: string;
+    ownerLoginTab: string;
+    ownerEmailLabel: string;
+    ownerEmailPlaceholder: string;
+    ownerSignInHint: string;
     errors: {
       invalidCredentials: string;
       invalidUsernameFormat: string;
@@ -77,6 +88,19 @@ export interface TranslationSchema {
       tooManyRequests: string;
       networkError: string;
       unknown: string;
+      invalidCafeCode: string;
+      cafeNotFound: string;
+      cafeSuspended: string;
+      invalidOwnerEmail: string;
+      notOwner: string;
+      cafeCodeInUse: string;
+      invalidCafeName: string;
+      invalidFullName: string;
+      accountOrCafeSuspended: string;
+      reservedCafeCode: string;
+      loginRateLimited: string;
+      bootstrapCheckFailed: string;
+      googlePopupClosed: string;
     };
   };
   nav: {
@@ -97,6 +121,7 @@ export interface TranslationSchema {
     expenses: string;
     reports: string;
     shiftClosings: string;
+    ownerCafes: string;
     home: string;
     more: string;
   };
@@ -313,6 +338,7 @@ export interface TranslationSchema {
     lowStockWarningTitle: string;
     lowStockWarningDesc: string;
     maxCartItemsWarning: string;
+    orderSplitRequiredError: string;
     totalLabel: string;
     itemsCountLabel: string;
     todayShiftOrdersTitle: string;
@@ -422,6 +448,12 @@ export interface TranslationSchema {
       UPDATE_SHIFT_CLOSING: string;
       REBUILD_DAILY_SUMMARIES: string;
       EXPORT_BACKUP: string;
+      CREATE_CAFE: string;
+      UPDATE_CAFE: string;
+      TOGGLE_CAFE_STATUS: string;
+      CREATE_ADMIN_INVITE: string;
+      CANCEL_ADMIN_INVITE: string;
+      CLAIM_ADMIN_INVITE: string;
     };
   };
   attendance: {
@@ -562,6 +594,57 @@ export interface TranslationSchema {
     exportBackupButton: string;
     exportingBackup: string;
     exportBackupDone: string;
+    changePasswordTitle: string;
+    changePasswordDesc: string;
+    currentPasswordLabel: string;
+    newPasswordLabel: string;
+    newPasswordPlaceholder: string;
+    confirmNewPasswordLabel: string;
+    confirmNewPasswordPlaceholder: string;
+    changePasswordButton: string;
+    changingPassword: string;
+    passwordChangedSuccess: string;
+    passwordMinLengthError: string;
+    passwordMismatchError: string;
+    wrongCurrentPassword: string;
+    weakNewPassword: string;
+    requiresRecentLoginError: string;
+    googleLinkTitle: string;
+    googleLinkDesc: string;
+    googleLinkedLabel: string;
+    googleNotLinkedLabel: string;
+    linkGoogleButton: string;
+    linkingGoogle: string;
+    unlinkGoogleButton: string;
+    unlinkingGoogle: string;
+    googleLinkedSuccess: string;
+    googleUnlinkedSuccess: string;
+    googleAlreadyInUseError: string;
+    cannotUnlinkSoleProviderError: string;
+    googleOnlyNoPasswordNote: string;
+    googleRequiresRecentLoginError: string;
+    adminInvitesTitle: string;
+    adminInvitesDesc: string;
+    currentAdminsTitle: string;
+    primaryAdminBadge: string;
+    secondaryAdminBadge: string;
+    noEmailRecorded: string;
+    suspendAdminAction: string;
+    activateAdminAction: string;
+    adminStatusUpdated: string;
+    inviteEmailLabel: string;
+    inviteEmailPlaceholder: string;
+    inviteEmailExactHint: string;
+    sendInviteButton: string;
+    sendingInvite: string;
+    inviteSentSuccess: string;
+    invalidInviteEmail: string;
+    pendingInvitesTitle: string;
+    noPendingInvites: string;
+    expiresAtLabel: string;
+    cancelInviteButton: string;
+    inviteCancelledSuccess: string;
+    invitePermissionError: string;
   };
   payroll: {
     title: string;
@@ -886,7 +969,54 @@ export interface TranslationSchema {
       payroll_approved: string;
     };
   };
-}
+  owner: {
+    title: string;
+    subtitle: string;
+    standaloneBadge: string;
+    createCafeButton: string;
+    createCafeTitle: string;
+    searchPlaceholder: string;
+    totalCafes: string;
+    activeCafes: string;
+    suspendedCafes: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    cafeNameLabel: string;
+    cafeNamePlaceholder: string;
+    cafeCodeLabel: string;
+    cafeCodePlaceholder: string;
+    cafeCodeHint: string;
+    adminSectionTitle: string;
+    adminFullNameLabel: string;
+    adminFullNamePlaceholder: string;
+    adminUsernameLabel: string;
+    adminUsernamePlaceholder: string;
+    adminPasswordLabel: string;
+    adminPasswordPlaceholder: string;
+    adminPhoneLabel: string;
+    adminPhonePlaceholder: string;
+    adminLoginHint: string;
+    cafeCodeBadge: string;
+    adminLabel: string;
+    createdAtLabel: string;
+    legacyBadge: string;
+    editNameAction: string;
+    editNameTitle: string;
+    suspendAction: string;
+    activateAction: string;
+    toggleConfirmTitle: string;
+    toggleConfirmSuspendDesc: string;
+    toggleConfirmActivateDesc: string;
+    createdSuccess: string;
+    updatedSuccess: string;
+    statusChangedSuccess: string;
+      noAdminLinked: string;
+      createdHandoffNotice: string;
+      tempPasswordLabel: string;
+      copyCredentialsButton: string;
+      credentialsCopied: string;
+    };
+  }
 
 export const ar: TranslationSchema = {
   appName: 'إدارة المقهى',
@@ -945,6 +1075,9 @@ export const ar: TranslationSchema = {
     signInButton: 'دخول',
     signingIn: 'جاري تسجيل الدخول...',
     signOutButton: 'تسجيل الخروج',
+    googleSignInButton: 'الدخول بحساب جوجل (للمدراء)',
+    googleSigningIn: 'جاري التحقق عبر جوجل...',
+    orDivider: 'أو',
     setupTitle: 'إعداد المقهى وحساب المدير الأول',
     setupSubtitle: 'إعداد لمرة واحدة عند تشغيل النظام لأول مرة',
     cafeNameLabel: 'اسم المقهى',
@@ -956,17 +1089,38 @@ export const ar: TranslationSchema = {
     createAdminButton: 'إنشاء حساب المدير والبدء',
     creatingAdmin: 'جاري إنشاء الحساب...',
     noSelfSignupNote: 'التسجيل الذاتي معطّل. المدير فقط ينشئ حسابات العمال.',
+    cafeCodeLabel: 'رمز المقهى',
+    cafeCodePlaceholder: 'مثال: jasmine-cafe (اتركه فارغاً للمقهى الأول)',
+    cafeCodeHint: 'يستطيع أصحاب المقاهي الإضافية إدخال رمز مقهاهم هنا، أو تركه فارغاً لحساب المقهى الأساسي.',
+    cafeLoginTab: 'دخول المقهى',
+    ownerLoginTab: 'الدخول كمالك',
+    ownerEmailLabel: 'البريد الإلكتروني للمالك',
+    ownerEmailPlaceholder: 'owner@example.com',
+    ownerSignInHint: 'دخول مخصص لصاحب المنصة (الموثّق في owners) لإدارة المقاهي دون الحاجة لحساب مقهى.',
     errors: {
-      invalidCredentials: 'اسم المستخدم أو كلمة المرور غير صحيحة.',
+      invalidCredentials: 'بيانات الدخول غير صحيحة.',
       invalidUsernameFormat: 'اسم المستخدم يجب أن يكون 3 أحرف على الأقل (أحرف إنجليزية، أرقام، نقطة أو شرطة).',
-      weakPassword: 'كلمة المرور يجب أن تحتوي على 6 أحرف على الأقل.',
-      usernameInUse: 'اسم المستخدم مستخدم مسبقاً.',
+      weakPassword: 'كلمة المرور يجب أن تحتوي على 8 أحرف على الأقل.',
+      usernameInUse: 'اسم المستخدم مستخدم مسبقاً في هذا المقهى.',
       accountSuspended: 'تم إيقاف هذا الحساب. يرجى مراجعة المدير.',
       accountNotFound: 'بيانات الحساب غير موجودة أو تم حذفه.',
       emailAuthDisabled: 'يرجى تفعيل تسجيل الدخول بالبريد/كلمة المرور من لوحة تحكم Firebase Authentication أولاً.',
       tooManyRequests: 'محاولات كثيرة متتالية. يرجى الانتظار قليلاً ثم المحاولة.',
       networkError: 'تعذر الاتصال بالشبكة. تحقق من الإنترنت.',
       unknown: 'تعذر إتمام العملية. يرجى المحاولة مجدداً.',
+      invalidCafeCode: 'رمز المقهى يجب أن يتكون من 2 إلى 40 حرفاً إنجليزياً صغيراً أو أرقاماً أو شرطة (-).',
+      cafeNotFound: 'رمز المقهى غير موجود. تحقق من الرمز وحاول مجدداً.',
+      cafeSuspended: 'تم إيقاف هذا المقهى مؤقتاً. تواصل مع المالك.',
+      invalidOwnerEmail: 'يرجى إدخال بريد إلكتروني صحيح للمالك.',
+      notOwner: 'هذا الحساب غير مصرح له بالدخول كمالك للمنصة.',
+      cafeCodeInUse: 'رمز المقهى مستخدم مسبقاً. اختر رمزاً آخر.',
+      invalidCafeName: 'يرجى إدخال اسم صحيح للمقهى.',
+      invalidFullName: 'الاسم الكامل يجب أن يكون حرفين على الأقل.',
+      accountOrCafeSuspended: 'الحساب أو المقهى موقوف.',
+      reservedCafeCode: 'رمز المقهى محجوز ولا يمكن استخدامه.',
+      loginRateLimited: 'تم تجاوز 5 محاولات دخول فاشلة. يرجى الانتظار {seconds} ثانية.',
+      bootstrapCheckFailed: 'تعذّر التحقق من حالة النظام، حاول مجدداً',
+      googlePopupClosed: 'تم إغلاق نافذة تسجيل الدخول عبر جوجل قبل الإكمال.',
     },
   },
   nav: {
@@ -987,6 +1141,7 @@ export const ar: TranslationSchema = {
     expenses: 'المصروفات',
     reports: 'التقارير',
     shiftClosings: 'إغلاق الورديات',
+    ownerCafes: 'إدارة المقاهي',
     home: 'حسابي',
     more: 'المزيد',
   },
@@ -1048,7 +1203,7 @@ export const ar: TranslationSchema = {
     usernamePlaceholder: 'أحرف إنجليزية وأرقام فقط',
     usernameImmutableHint: 'لا يمكن تغيير اسم المستخدم بعد الإنشاء',
     passwordLabel: 'كلمة المرور',
-    passwordPlaceholder: '6 أحرف على الأقل',
+    passwordPlaceholder: '8 أحرف على الأقل',
     phoneLabel: 'رقم الهاتف',
     phonePlaceholder: '20123456',
     salaryLabel: 'الراتب الشهري (د.ت)',
@@ -1068,7 +1223,7 @@ export const ar: TranslationSchema = {
     statusLabel: 'حالة الحساب',
     resetPassword: 'إعادة تعيين كلمة المرور',
     newPasswordLabel: 'كلمة المرور الجديدة',
-    newPasswordPlaceholder: '6 أحرف على الأقل',
+    newPasswordPlaceholder: '8 أحرف على الأقل',
     suspendAccount: 'إيقاف الحساب',
     activateAccount: 'تفعيل الحساب',
     deleteAccount: 'حذف الحساب',
@@ -1203,6 +1358,7 @@ export const ar: TranslationSchema = {
     lowStockWarningTitle: 'تنبيه: بعض المواد غير كافية في المخزون',
     lowStockWarningDesc: 'يمكنك إتمام البيع وسيتم تسجيل العجز بالسالب وتنبيه المدير.',
     maxCartItemsWarning: 'الحد الأقصى 7 منتجات مختلفة في الطلب الواحد.',
+    orderSplitRequiredError: 'الطلب يتجاوز الحد المسموح به في عملية واحدة (المنتجات الفريدة + المواد الخام الفريدة + 5 > 20). يرجى تقسيم الطلب إلى طلبين.',
     totalLabel: 'المجموع',
     itemsCountLabel: 'الأصناف',
     todayShiftOrdersTitle: 'طلبات ورديتي اليوم',
@@ -1312,6 +1468,12 @@ export const ar: TranslationSchema = {
       UPDATE_SHIFT_CLOSING: 'تعديل إغلاق وردية',
       REBUILD_DAILY_SUMMARIES: 'إعادة بناء الملخصات اليومية',
       EXPORT_BACKUP: 'تصدير نسخة احتياطية JSON',
+      CREATE_CAFE: 'إنشاء مقهى جديد',
+      UPDATE_CAFE: 'تحديث بيانات المقهى',
+      TOGGLE_CAFE_STATUS: 'تغيير حالة المقهى',
+      CREATE_ADMIN_INVITE: 'دعوة مدير جديد عبر جوجل',
+      CANCEL_ADMIN_INVITE: 'إلغاء دعوة مدير',
+      CLAIM_ADMIN_INVITE: 'تفعيل حساب مدير عبر دعوة جوجل',
     },
   },
   attendance: {
@@ -1452,6 +1614,57 @@ export const ar: TranslationSchema = {
     exportBackupButton: 'تصدير نسخة احتياطية كاملة (JSON)',
     exportingBackup: 'جاري تصدير النسخة الاحتياطية...',
     exportBackupDone: 'تم تنزيل النسخة الاحتياطية بنجاح',
+    changePasswordTitle: 'تغيير كلمة المرور',
+    changePasswordDesc: 'أدخل كلمة المرور الحالية ثم اختر كلمة مرور جديدة من 8 أحرف على الأقل.',
+    currentPasswordLabel: 'كلمة المرور الحالية',
+    newPasswordLabel: 'كلمة المرور الجديدة',
+    newPasswordPlaceholder: '8 أحرف على الأقل',
+    confirmNewPasswordLabel: 'تأكيد كلمة المرور الجديدة',
+    confirmNewPasswordPlaceholder: 'أعد إدخال كلمة المرور الجديدة',
+    changePasswordButton: 'تحديث كلمة المرور',
+    changingPassword: 'جاري تحديث كلمة المرور...',
+    passwordChangedSuccess: 'تم تغيير كلمة المرور بنجاح.',
+    passwordMinLengthError: 'كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل.',
+    passwordMismatchError: 'كلمة المرور الجديدة وتأكيدها غير متطابقين.',
+    wrongCurrentPassword: 'كلمة المرور الحالية غير صحيحة.',
+    weakNewPassword: 'كلمة المرور الجديدة ضعيفة جداً. اختر كلمة مرور أقوى (8 أحرف على الأقل).',
+    requiresRecentLoginError: 'مرّ وقت طويل على تسجيل دخولك. يرجى تسجيل الخروج والدخول مجدداً ثم المحاولة.',
+    googleLinkTitle: 'ربط حساب جوجل',
+    googleLinkDesc: 'اربط حسابك بحساب جوجل لتسجيل الدخول السريع من زر جوجل.',
+    googleLinkedLabel: 'مرتبط بحساب جوجل:',
+    googleNotLinkedLabel: 'لا يوجد حساب جوجل مرتبط حالياً.',
+    linkGoogleButton: 'ربط حساب جوجل',
+    linkingGoogle: 'جاري ربط حساب جوجل...',
+    unlinkGoogleButton: 'فك ارتباط جوجل',
+    unlinkingGoogle: 'جاري فك الارتباط...',
+    googleLinkedSuccess: 'تم ربط حساب جوجل بحسابك بنجاح.',
+    googleUnlinkedSuccess: 'تم فك ارتباط حساب جوجل.',
+    googleAlreadyInUseError: 'حساب جوجل هذا مرتبط بحساب آخر بالفعل.',
+    cannotUnlinkSoleProviderError: 'لا يمكن فك ارتباط جوجل لأنه وسيلة الدخول الوحيدة لهذا الحساب.',
+    googleOnlyNoPasswordNote: 'يدخل هذا الحساب عبر جوجل فقط ولا يملك كلمة مرور.',
+    googleRequiresRecentLoginError: 'لإكمال ربط أو فك ارتباط جوجل، سجّل الخروج ثم ادخل مجدداً وأعد المحاولة.',
+    adminInvitesTitle: 'إدارة حسابات المدراء والدعوات (جوجل)',
+    adminInvitesDesc: 'بصفتك المدير الرئيسي، يمكنك دعوة مدراء آخرين للدخول بحساب جوجل وإدارة حالتهم.',
+    currentAdminsTitle: 'المدراء الحاليون',
+    primaryAdminBadge: 'المدير الرئيسي',
+    secondaryAdminBadge: 'مدير',
+    noEmailRecorded: 'بدون بريد مسجل',
+    suspendAdminAction: 'إيقاف',
+    activateAdminAction: 'تفعيل',
+    adminStatusUpdated: 'تم تحديث حالة المدير بنجاح.',
+    inviteEmailLabel: 'البريد الإلكتروني لحساب جوجل',
+    inviteEmailPlaceholder: 'admin@gmail.com',
+    inviteEmailExactHint: 'اكتب البريد كما يظهر في حساب جوجل بالضبط (تنتهي صلاحية الدعوة خلال 6 أيام).',
+    sendInviteButton: 'إرسال دعوة مدير',
+    sendingInvite: 'جاري إرسال الدعوة...',
+    inviteSentSuccess: 'تم إنشاء الدعوة بنجاح. يمكن للمدعو الآن الدخول عبر زر جوجل.',
+    invalidInviteEmail: 'يرجى إدخال بريد إلكتروني صحيح لحساب جوجل.',
+    pendingInvitesTitle: 'الدعوات المعلقة',
+    noPendingInvites: 'لا توجد دعوات معلقة حالياً.',
+    expiresAtLabel: 'تنتهي في:',
+    cancelInviteButton: 'إلغاء الدعوة',
+    inviteCancelledSuccess: 'تم إلغاء الدعوة.',
+    invitePermissionError: 'هذه العملية متاحة للمدير الرئيسي فقط.',
   },
   payroll: {
     title: 'كشوف الرواتب الشهرية',
@@ -1775,5 +1988,52 @@ export const ar: TranslationSchema = {
       advance_reviewed_rejected: 'تم رفض طلب السلفة',
       payroll_approved: 'تم اعتماد كشف راتبك الشهري',
     },
+  },
+  owner: {
+    title: 'إدارة المقاهي',
+    subtitle: 'إنشاء مقاهٍ مستقلة وإدارة حالاتها وأدمن كل مقهى مع عزل كامل للبيانات',
+    standaloneBadge: 'لوحة المالك المستقلة',
+    createCafeButton: 'إنشاء مقهى جديد',
+    createCafeTitle: 'إنشاء مقهى جديد وحساب أدمنه',
+    searchPlaceholder: 'ابحث باسم المقهى، الرمز، أو الأدمن...',
+    totalCafes: 'إجمالي المقاهي',
+    activeCafes: 'مقاهٍ فعّالة',
+    suspendedCafes: 'مقاهٍ موقوفة',
+    emptyTitle: 'لا توجد مقاهٍ بعد',
+    emptyDesc: 'ابدأ بإنشاء أول مقهى مستقل مع أدمنه الخاص.',
+    cafeNameLabel: 'اسم المقهى',
+    cafeNamePlaceholder: 'مثال: مقهى النخيل',
+    cafeCodeLabel: 'رمز المقهى (فريد)',
+    cafeCodePlaceholder: 'مثال: palm-cafe',
+    cafeCodeHint: 'أحرف إنجليزية صغيرة وأرقام وشرطة (-) فقط، من حرفين إلى 40 حرفاً.',
+    adminSectionTitle: 'بيانات أدمن المقهى',
+    adminFullNameLabel: 'الاسم الكامل للأدمن',
+    adminFullNamePlaceholder: 'مثال: سليم الماجري',
+    adminUsernameLabel: 'اسم المستخدم',
+    adminUsernamePlaceholder: 'مثال: salim.admin',
+    adminPasswordLabel: 'كلمة المرور',
+    adminPasswordPlaceholder: '8 أحرف على الأقل',
+    adminPhoneLabel: 'رقم الهاتف',
+    adminPhonePlaceholder: 'مثال: 20123456',
+    adminLoginHint: 'يدخل هذا الأدمن وعماله بإدخال رمز المقهى واسم المستخدم وكلمة المرور.',
+    cafeCodeBadge: 'الرمز:',
+    adminLabel: 'الأدمن:',
+    createdAtLabel: 'تاريخ الإنشاء:',
+    legacyBadge: 'المقهى الأول',
+    editNameAction: 'تعديل الاسم',
+    editNameTitle: 'تعديل اسم المقهى',
+    suspendAction: 'إيقاف المقهى',
+    activateAction: 'تفعيل المقهى',
+    toggleConfirmTitle: 'تغيير حالة المقهى',
+    toggleConfirmSuspendDesc: 'سيؤدي إيقاف المقهى إلى منع أدمنه وعماله من الدخول أو تنفيذ أي عمليات حتى إعادة تفعيله.',
+    toggleConfirmActivateDesc: 'سيتم إعادة تفعيل المقهى والسماح لأدمنه وعماله بالوصول مجدداً.',
+    createdSuccess: 'تم إنشاء المقهى وحساب الأدمن بنجاح.',
+    updatedSuccess: 'تم تحديث اسم المقهى بنجاح.',
+    statusChangedSuccess: 'تم تحديث حالة المقهى بنجاح.',
+    noAdminLinked: 'غير محدد',
+    createdHandoffNotice: 'سلّم بيانات الدخول للأدمن واطلب منه تغيير كلمة المرور فوراً.',
+    tempPasswordLabel: 'كلمة المرور المؤقتة:',
+    copyCredentialsButton: 'نسخ بيانات الدخول',
+    credentialsCopied: 'تم النسخ',
   },
 };

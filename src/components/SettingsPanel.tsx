@@ -1,16 +1,24 @@
 import {
+  AlertCircle,
   CheckCircle2,
   ClipboardCheck,
   DatabaseBackup,
   Globe,
+  KeyRound,
+  Link2,
   LogOut,
+  Mail,
   Moon,
   Plus,
   RefreshCw,
   Router,
+  Shield,
   SlidersHorizontal,
   Sun,
   Trash2,
+  Unlink,
+  UserCheck,
+  UserX,
   Wifi,
 } from 'lucide-react';
 import React, {useEffect, useState} from 'react';
@@ -18,16 +26,31 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {useCafeSettings} from '../hooks/useCafeSettings';
 import {useWifiStatus} from '../hooks/useWifiStatus';
+import {
+  cancelAdminInvite,
+  createAdminInvite,
+  subscribeToAdminInvites,
+  subscribeToAdmins,
+  toggleAdminStatus,
+} from '../services/adminInviteService';
+import {
+  changeOwnPassword,
+  linkGoogleAccount,
+  unlinkGoogleAccount,
+} from '../services/authService';
 import {exportCafeBackupJson} from '../services/backupService';
 import {saveCafeSettings} from '../services/cafeSettingsService';
 import {rebuildDailySummaries} from '../services/dailySummaryService';
 import {normalizeBssid, normalizeSsid} from '../services/wifiProvider';
 import {getWifiProvider} from '../services/wifiProviderFactory';
 import {
+  AdminInvite,
   ApprovedWifiNetwork,
   CafeAttendanceSettings,
   LanguageCode,
+  UserAccount,
 } from '../types/models';
+import {formatDateTime, isValidEmail} from '../utils/formatters';
 import {PWAInstallButton} from './PWAInstallButton';
 
 const LANGUAGES: {code: LanguageCode; label: string}[] = [
@@ -44,7 +67,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   cafeSettings: externalCafeSettings,
 }) => {
   const {language, setLanguage, theme, setTheme, t} = useSettings();
-  const {user, cafe, logout} = useAuth();
+  const {user, cafe, authProviders, refreshAuthProviders, logout} = useAuth();
   const {cafeSettings: fetchedSettings} = useCafeSettings(
     user?.cafeId,
     !externalCafeSettings && Boolean(user)
@@ -60,6 +83,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   } = useWifiStatus(activeSettings);
 
   const isAdmin = user?.role === 'admin';
+  const isPrimaryAdmin = Boolean(
+    isAdmin && user?.uid && cafe?.ownerUid && user.uid === cafe.ownerUid
+  );
 
   // Admin Wi-Fi configuration form state
   const [allowedNetworks, setAllowedNetworks] = useState<ApprovedWifiNetwork[]>(
@@ -99,6 +125,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [closingSavedToast, setClosingSavedToast] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState<string | null>(null);
 
+  // Self-service password change state (Admin & Worker with password provider)
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+
+  // Admin Google account linking state
+  const [googleLinkLoading, setGoogleLinkLoading] = useState(false);
+  const [googleLinkError, setGoogleLinkError] = useState<string | null>(null);
+  const [googleLinkSuccess, setGoogleLinkSuccess] = useState<string | null>(null);
+
+  // Primary admin multi-admin & invites state
+  const [cafeAdmins, setCafeAdmins] = useState<UserAccount[]>([]);
+  const [pendingInvites, setPendingInvites] = useState<AdminInvite[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
+  const [inviteActionKey, setInviteActionKey] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteSuccess, setInviteSuccess] = useState<string | null>(null);
+
   useEffect(() => {
     setAllowedNetworks(activeSettings.allowedNetworks);
     setLateTolerance(activeSettings.lateToleranceMinutes);
@@ -109,6 +157,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setAbsencePenaltyPerDay(activeSettings.absencePenaltyPerDay.toFixed(3));
     setShiftClosingThreshold((activeSettings.shiftClosingDiffThreshold ?? 5).toFixed(3));
   }, [activeSettings]);
+
+  useEffect(() => {
+    if (!isPrimaryAdmin || !user?.cafeId) {
+      setCafeAdmins([]);
+      setPendingInvites([]);
+      return;
+    }
+
+    const unsubAdmins = subscribeToAdmins(
+      user.cafeId,
+      (list) => setCafeAdmins(list),
+      () => setInviteError(t.settings.invitePermissionError)
+    );
+    const unsubInvites = subscribeToAdminInvites(
+      (list) => setPendingInvites(list),
+      () => setInviteError(t.settings.invitePermissionError)
+    );
+
+    return () => {
+      unsubAdmins();
+      unsubInvites();
+    };
+  }, [isPrimaryAdmin, user?.cafeId, t.settings.invitePermissionError]);
 
   const handleUseCurrentNetwork = async () => {
     setWifiFormError(null);
@@ -255,6 +326,189 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setMaintenanceMessage(t.auth.errors.unknown);
     } finally {
       setExportingBackup(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (!currentPassword) {
+      setPasswordError(t.settings.wrongCurrentPassword);
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError(t.settings.passwordMinLengthError);
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError(t.settings.passwordMismatchError);
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await changeOwnPassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPasswordSuccess(t.settings.passwordChangedSuccess);
+    } catch (err) {
+      const code = (err as {code?: string})?.code || '';
+      if (
+        code === 'auth/wrong-password' ||
+        code === 'auth/invalid-credential' ||
+        code === 'auth/invalid-login-credentials'
+      ) {
+        setPasswordError(t.settings.wrongCurrentPassword);
+      } else if (code === 'auth/weak-password') {
+        setPasswordError(t.settings.weakNewPassword);
+      } else if (
+        code === 'auth/requires-recent-login' ||
+        code === 'auth/user-token-expired'
+      ) {
+        setPasswordError(t.settings.requiresRecentLoginError);
+      } else if (code === 'auth/too-many-requests') {
+        setPasswordError(t.auth.errors.tooManyRequests);
+      } else if (code === 'auth/network-request-failed') {
+        setPasswordError(t.auth.errors.networkError);
+      } else {
+        setPasswordError(t.auth.errors.unknown);
+      }
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleLinkGoogle = async () => {
+    if (!isAdmin || googleLinkLoading) return;
+    setGoogleLinkError(null);
+    setGoogleLinkSuccess(null);
+    setGoogleLinkLoading(true);
+    try {
+      await linkGoogleAccount();
+      refreshAuthProviders();
+      setGoogleLinkSuccess(t.settings.googleLinkedSuccess);
+    } catch (err) {
+      const code = (err as {code?: string})?.code || '';
+      if (
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use' ||
+        code === 'auth/provider-already-linked'
+      ) {
+        setGoogleLinkError(t.settings.googleAlreadyInUseError);
+      } else if (
+        code === 'auth/requires-recent-login' ||
+        code === 'auth/user-token-expired'
+      ) {
+        setGoogleLinkError(t.settings.googleRequiresRecentLoginError);
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        setGoogleLinkError(t.auth.errors.googlePopupClosed);
+      } else if (code === 'auth/network-request-failed') {
+        setGoogleLinkError(t.auth.errors.networkError);
+      } else {
+        setGoogleLinkError(t.auth.errors.unknown);
+      }
+    } finally {
+      setGoogleLinkLoading(false);
+    }
+  };
+
+  const handleUnlinkGoogle = async () => {
+    if (!isAdmin || googleLinkLoading) return;
+    if (authProviders.providersCount <= 1) {
+      setGoogleLinkError(t.settings.cannotUnlinkSoleProviderError);
+      return;
+    }
+    setGoogleLinkError(null);
+    setGoogleLinkSuccess(null);
+    setGoogleLinkLoading(true);
+    try {
+      await unlinkGoogleAccount();
+      refreshAuthProviders();
+      setGoogleLinkSuccess(t.settings.googleUnlinkedSuccess);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const code = (err as {code?: string})?.code || '';
+      if (msg === 'CANNOT_UNLINK_SOLE_PROVIDER') {
+        setGoogleLinkError(t.settings.cannotUnlinkSoleProviderError);
+      } else if (
+        code === 'auth/requires-recent-login' ||
+        code === 'auth/user-token-expired'
+      ) {
+        setGoogleLinkError(t.settings.googleRequiresRecentLoginError);
+      } else if (code === 'auth/network-request-failed') {
+        setGoogleLinkError(t.auth.errors.networkError);
+      } else {
+        setGoogleLinkError(t.auth.errors.unknown);
+      }
+    } finally {
+      setGoogleLinkLoading(false);
+    }
+  };
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !isPrimaryAdmin || inviteSubmitting) return;
+    setInviteError(null);
+    setInviteSuccess(null);
+
+    const normalizedEmail = inviteEmail.trim().toLowerCase();
+    if (!isValidEmail(normalizedEmail)) {
+      setInviteError(t.settings.invalidInviteEmail);
+      return;
+    }
+
+    setInviteSubmitting(true);
+    try {
+      await createAdminInvite(user, normalizedEmail);
+      setInviteEmail('');
+      setInviteSuccess(t.settings.inviteSentSuccess);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'INVALID_INVITE_EMAIL') {
+        setInviteError(t.settings.invalidInviteEmail);
+      } else {
+        setInviteError(t.settings.invitePermissionError);
+      }
+    } finally {
+      setInviteSubmitting(false);
+    }
+  };
+
+  const handleCancelInvite = async (email: string) => {
+    if (!user || !isPrimaryAdmin || inviteActionKey) return;
+    setInviteError(null);
+    setInviteSuccess(null);
+    setInviteActionKey(`cancel:${email}`);
+    try {
+      await cancelAdminInvite(user, email);
+      setInviteSuccess(t.settings.inviteCancelledSuccess);
+    } catch {
+      setInviteError(t.settings.invitePermissionError);
+    } finally {
+      setInviteActionKey(null);
+    }
+  };
+
+  const handleToggleAdminStatus = async (targetAdmin: UserAccount) => {
+    if (!user || !isPrimaryAdmin || inviteActionKey) return;
+    if (targetAdmin.uid === user.uid || targetAdmin.uid === cafe?.ownerUid) return;
+    setInviteError(null);
+    setInviteSuccess(null);
+    setInviteActionKey(`admin:${targetAdmin.uid}`);
+    const nextStatus = targetAdmin.status === 'active' ? 'suspended' : 'active';
+    try {
+      await toggleAdminStatus(user, targetAdmin, nextStatus);
+      setInviteSuccess(t.settings.adminStatusUpdated);
+    } catch {
+      setInviteError(t.settings.invitePermissionError);
+    } finally {
+      setInviteActionKey(null);
     }
   };
 
@@ -742,6 +996,371 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </p>
         </div>
         <PWAInstallButton />
+      </section>
+
+      {/* Google Account Linking (Admin) */}
+      {isAdmin && (
+        <section className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 space-y-3.5">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-stone-100">
+              <Link2 className="w-4 h-4 text-amber-700 dark:text-amber-500" />
+              <span>{t.settings.googleLinkTitle}</span>
+            </div>
+            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+              {t.settings.googleLinkDesc}
+            </p>
+          </div>
+
+          {googleLinkError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+            >
+              {googleLinkError}
+            </div>
+          )}
+
+          {googleLinkSuccess && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{googleLinkSuccess}</span>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800/50 px-3.5 py-2.5 text-xs">
+            {authProviders.hasGoogle ? (
+              <div className="space-y-0.5">
+                <p className="font-semibold text-stone-700 dark:text-stone-300">
+                  {t.settings.googleLinkedLabel}
+                </p>
+                <p dir="ltr" className="font-mono-tabular text-stone-900 dark:text-stone-100">
+                  {authProviders.googleEmail || user?.email || 'Google'}
+                </p>
+              </div>
+            ) : (
+              <p className="text-stone-600 dark:text-stone-400">
+                {t.settings.googleNotLinkedLabel}
+              </p>
+            )}
+          </div>
+
+          {!authProviders.hasGoogle ? (
+            <button
+              type="button"
+              disabled={googleLinkLoading}
+              onClick={() => void handleLinkGoogle()}
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3B2314] dark:bg-amber-600 text-white text-sm font-semibold hover:opacity-95 disabled:opacity-60"
+            >
+              <Link2 className="w-4 h-4" />
+              <span>
+                {googleLinkLoading ? t.settings.linkingGoogle : t.settings.linkGoogleButton}
+              </span>
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={googleLinkLoading || authProviders.providersCount <= 1}
+                onClick={() => void handleUnlinkGoogle()}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-200 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-700 disabled:opacity-50"
+              >
+                <Unlink className="w-4 h-4" />
+                <span>
+                  {googleLinkLoading
+                    ? t.settings.unlinkingGoogle
+                    : t.settings.unlinkGoogleButton}
+                </span>
+              </button>
+              {authProviders.providersCount <= 1 && (
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  {t.settings.cannotUnlinkSoleProviderError}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Primary Admin Multi-Admin Management & Invitations */}
+      {isPrimaryAdmin && (
+        <section className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 space-y-4">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-stone-100">
+              <Shield className="w-4 h-4 text-amber-700 dark:text-amber-500" />
+              <span>{t.settings.adminInvitesTitle}</span>
+            </div>
+            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+              {t.settings.adminInvitesDesc}
+            </p>
+          </div>
+
+          {inviteError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+            >
+              {inviteError}
+            </div>
+          )}
+
+          {inviteSuccess && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{inviteSuccess}</span>
+            </div>
+          )}
+
+          {/* Invite New Admin Form */}
+          <form onSubmit={(e) => void handleCreateInvite(e)} className="space-y-3">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                {t.settings.inviteEmailLabel}
+              </label>
+              <input
+                type="email"
+                required
+                dir="ltr"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder={t.settings.inviteEmailPlaceholder}
+                className="w-full min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 px-3 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-600/40"
+              />
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 flex items-start gap-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+                <span>{t.settings.inviteEmailExactHint}</span>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={inviteSubmitting}
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3B2314] dark:bg-amber-600 text-white text-sm font-semibold hover:opacity-95 disabled:opacity-60"
+            >
+              <Mail className="w-4 h-4" />
+              <span>
+                {inviteSubmitting ? t.settings.sendingInvite : t.settings.sendInviteButton}
+              </span>
+            </button>
+          </form>
+
+          {/* Pending Invites List */}
+          <div className="pt-3 border-t border-stone-100 dark:border-stone-800 space-y-2.5">
+            <h4 className="text-xs font-bold text-stone-700 dark:text-stone-300">
+              {t.settings.pendingInvitesTitle}
+            </h4>
+            {pendingInvites.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-stone-400 rounded-xl border border-dashed border-stone-200 dark:border-stone-800 px-3 py-2.5">
+                {t.settings.noPendingInvites}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {pendingInvites.map((inv) => (
+                  <div
+                    key={inv.email}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800/50 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p
+                        dir="ltr"
+                        className="text-xs font-bold font-mono-tabular text-stone-900 dark:text-stone-100 truncate"
+                      >
+                        {inv.email}
+                      </p>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        {t.settings.expiresAtLabel} {formatDateTime(inv.expiresAt, language)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={inviteActionKey !== null}
+                      onClick={() => void handleCancelInvite(inv.email)}
+                      className="min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{t.settings.cancelInviteButton}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Current Admins List */}
+          <div className="pt-3 border-t border-stone-100 dark:border-stone-800 space-y-2.5">
+            <h4 className="text-xs font-bold text-stone-700 dark:text-stone-300">
+              {t.settings.currentAdminsTitle}
+            </h4>
+            <div className="space-y-2">
+              {cafeAdmins.map((adminItem) => {
+                const isItemPrimary = adminItem.uid === cafe?.ownerUid;
+                const isSelf = adminItem.uid === user?.uid;
+                const isSuspended = adminItem.status !== 'active';
+                return (
+                  <div
+                    key={adminItem.uid}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800/50 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                          {adminItem.fullName}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            isItemPrimary
+                              ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              : 'bg-stone-200 dark:bg-stone-700 text-stone-700 dark:text-stone-200'
+                          }`}
+                        >
+                          {isItemPrimary
+                            ? t.settings.primaryAdminBadge
+                            : t.settings.secondaryAdminBadge}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            isSuspended
+                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                              : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                          }`}
+                        >
+                          {isSuspended ? t.common.suspended : t.common.active}
+                        </span>
+                      </div>
+                      <p
+                        dir="ltr"
+                        className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400 truncate"
+                      >
+                        {adminItem.email || t.settings.noEmailRecorded}
+                      </p>
+                    </div>
+
+                    {!isItemPrimary && !isSelf && (
+                      <button
+                        type="button"
+                        disabled={inviteActionKey !== null}
+                        onClick={() => void handleToggleAdminStatus(adminItem)}
+                        className={`min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-lg border text-xs font-semibold disabled:opacity-50 ${
+                          isSuspended
+                            ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                            : 'border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {isSuspended ? (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <UserX className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isSuspended
+                            ? t.settings.activateAdminAction
+                            : t.settings.suspendAdminAction}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Change Password Section (only when password provider is present) */}
+      <section className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 space-y-3.5">
+        <div>
+          <div className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-stone-100">
+            <KeyRound className="w-4 h-4 text-amber-700 dark:text-amber-500" />
+            <span>{t.settings.changePasswordTitle}</span>
+          </div>
+          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+            {authProviders.hasPassword
+              ? t.settings.changePasswordDesc
+              : t.settings.googleOnlyNoPasswordNote}
+          </p>
+        </div>
+
+        {authProviders.hasPassword && (
+          <>
+            {passwordError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+              >
+                {passwordError}
+              </div>
+            )}
+
+            {passwordSuccess && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{passwordSuccess}</span>
+              </div>
+            )}
+
+            <form noValidate onSubmit={(e) => void handleChangePassword(e)} className="space-y-3">
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  {t.settings.currentPasswordLabel}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  dir="ltr"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 px-3 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-600/40"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  {t.settings.newPasswordLabel}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  dir="ltr"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder={t.settings.newPasswordPlaceholder}
+                  className="w-full min-h-[42px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 px-3 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-600/40"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  {t.settings.confirmNewPasswordLabel}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  dir="ltr"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder={t.settings.confirmNewPasswordPlaceholder}
+                  className="w-full min-h-[42px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 px-3 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-600/40"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={changingPassword}
+                className="w-full min-h-[46px] rounded-xl bg-[#3B2314] dark:bg-amber-600 text-white text-sm font-semibold hover:opacity-95 disabled:opacity-60"
+              >
+                {changingPassword ? t.settings.changingPassword : t.settings.changePasswordButton}
+              </button>
+            </form>
+          </>
+        )}
       </section>
 
       {/* Account & Sign Out */}

@@ -9,7 +9,7 @@ import {getWifiProvider} from '../services/wifiProviderFactory';
 import {CafeAttendanceSettings, WifiNetworkInfo} from '../types/models';
 
 export function useWifiStatus(settings?: CafeAttendanceSettings | null) {
-  const mockModeEnabled = settings?.mockModeEnabled ?? true;
+  const mockModeEnabled = settings?.mockModeEnabled ?? false;
   const allowedNetworks =
     settings?.allowedNetworks && settings.allowedNetworks.length > 0
       ? settings.allowedNetworks

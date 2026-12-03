@@ -11,7 +11,7 @@ import {useSettings} from '../contexts/SettingsContext';
 import {fetchOrdersForReportRange} from '../services/orderService';
 import {adminUpdateShiftClosing} from '../services/shiftClosingService';
 import {CafeAttendanceSettings, Order, ShiftClosing} from '../types/models';
-import {DEFAULT_CAFE_ID, formatDateTime} from '../utils/formatters';
+import {formatDateTime} from '../utils/formatters';
 import {getTodayDateKey, roundTND} from '../utils/units';
 
 interface ShiftClosingPageProps {
@@ -41,7 +41,7 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
   const [historicalOrders, setHistoricalOrders] = useState<Order[]>([]);
   const [loadedHistoricalRange, setLoadedHistoricalRange] = useState<string | null>(null);
 
-  const cafeId = user?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = user?.cafeId || '';
   const todayKey = getTodayDateKey();
 
   const historicalRange = useMemo(() => {
@@ -61,7 +61,7 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
     : null;
 
   useEffect(() => {
-    if (!historicalRange || !historicalRangeKey) {
+    if (!cafeId || !historicalRange || !historicalRangeKey) {
       setHistoricalOrders([]);
       setLoadedHistoricalRange(null);
       return;

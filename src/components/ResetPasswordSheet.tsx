@@ -32,7 +32,7 @@ export const ResetPasswordSheet: React.FC<ResetPasswordSheetProps> = ({
     e.preventDefault();
     if (!worker) return;
     setError('');
-    if (newPassword.length < 6) {
+    if (newPassword.length < 8) {
       setError(t.auth.errors.weakPassword);
       return;
     }
@@ -81,7 +81,7 @@ export const ResetPasswordSheet: React.FC<ResetPasswordSheetProps> = ({
           <input
             type="password"
             required
-            minLength={6}
+            minLength={8}
             dir="ltr"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}

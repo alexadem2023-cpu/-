@@ -44,6 +44,7 @@ export const WorkerAttendancePage: React.FC<WorkerAttendancePageProps> = ({
   const {t} = useSettings();
   const {user} = useAuth();
   const {records, openRecord, loading} = useWorkerAttendance(
+    user?.cafeId,
     user?.uid,
     Boolean(user && user.status === 'active')
   );

@@ -4,7 +4,6 @@ import {
   subscribeToWorkerNotifications,
 } from '../services/notificationService';
 import {AppNotification, UserRole} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
 
 export function useNotifications(params: {
   uid: string | undefined;
@@ -17,18 +16,17 @@ export function useNotifications(params: {
   const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
-    if (!enabled || !uid || !role) {
+    if (!enabled || !uid || !cafeId || !role) {
       setNotifications([]);
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    const activeCafeId = cafeId || DEFAULT_CAFE_ID;
     const unsub =
       role === 'admin'
         ? subscribeToAdminNotifications(
-            activeCafeId,
+            cafeId,
             (list) => {
               setNotifications(list);
               setLoading(false);
@@ -36,6 +34,7 @@ export function useNotifications(params: {
             () => setLoading(false)
           )
         : subscribeToWorkerNotifications(
+            cafeId,
             uid,
             (list) => {
               setNotifications(list);

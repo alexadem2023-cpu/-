@@ -5,7 +5,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {directCancelOrder, fetchOrdersPage} from '../services/orderService';
 import {Order} from '../types/models';
-import {DEFAULT_CAFE_ID, formatDateTime, getLocalizedName} from '../utils/formatters';
+import {formatDateTime, getLocalizedName} from '../utils/formatters';
 import {getTodayDateKey} from '../utils/units';
 
 interface OrdersPageProps {
@@ -16,7 +16,7 @@ interface OrdersPageProps {
 export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders}) => {
   const {t, language, formatCurrency} = useSettings();
   const {user: adminUser} = useAuth();
-  const cafeId = adminUser?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = adminUser?.cafeId || '';
 
   const [filter, setFilter] = useState<'all' | 'completed' | 'cancelled'>('all');
   const [dateFilter, setDateFilter] = useState<string>(() => getTodayDateKey());
@@ -30,6 +30,12 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const loadFirstPage = useCallback(async () => {
+    if (!cafeId) {
+      setPagedOrders([]);
+      setHasMore(false);
+      setLoadingPage(false);
+      return;
+    }
     setLoadingPage(true);
     try {
       const res = await fetchOrdersPage({
@@ -42,6 +48,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       setPagedOrders(res.items);
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
+    } catch {
+      setPagedOrders([]);
+      setHasMore(false);
     } finally {
       setLoadingPage(false);
     }
@@ -52,7 +61,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
   }, [loadFirstPage, liveTodayOrders.length]);
 
   const handleLoadMore = async () => {
-    if (!hasMore || loadingMore) return;
+    if (!cafeId || !hasMore || loadingMore) return;
     setLoadingMore(true);
     try {
       const res = await fetchOrdersPage({
@@ -68,6 +77,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       });
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
+    } catch {
+      setHasMore(false);
     } finally {
       setLoadingMore(false);
     }

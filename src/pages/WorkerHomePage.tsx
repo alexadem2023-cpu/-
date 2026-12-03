@@ -54,6 +54,7 @@ export const WorkerHomePage: React.FC = () => {
   const {orders: shiftOrdersToday, loading: ordersLoading} =
     useWorkerShiftOrdersToday(user, enabled);
   const {requests: workerCancelRequests} = useWorkerCancelRequests(
+    user?.cafeId,
     user?.uid,
     enabled
   );

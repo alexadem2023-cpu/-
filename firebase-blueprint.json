@@ -21,15 +21,41 @@
       },
       "required": ["uid", "cafeId", "createdAt"]
     },
+    "OwnerAccount": {
+      "title": "OwnerAccount",
+      "description": "Platform owner marker document (Console-only managed, client writes forbidden).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "CafeCodeLookup": {
+      "title": "CafeCodeLookup",
+      "description": "Public pre-login lookup mapping unique cafeCode to cafeId and login email strategy.",
+      "type": "object",
+      "properties": {
+        "cafeCode": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "isLegacyEmail": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeCode", "cafeId", "status", "isLegacyEmail", "updatedAt"]
+    },
     "Cafe": {
       "title": "Cafe",
-      "description": "Single cafe configuration document with multi-tenant cafeId.",
+      "description": "Per-cafe configuration document with multi-tenant cafeId, unique cafeCode, status, and legacy email flag.",
       "type": "object",
       "properties": {
         "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeCode": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "currency": { "type": "string", "enum": ["TND"] },
         "paymentMethod": { "type": "string", "enum": ["cash_only"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "isLegacyEmail": { "type": "boolean" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -45,6 +71,7 @@
         "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "username": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 254, "pattern": "^[^\\s@/]+@[^\\s@/]+\\.[^\\s@/]+$" },
         "role": { "type": "string", "enum": ["admin", "worker"] },
         "phone": { "type": "string", "maxLength": 24 },
         "monthlySalary": { "type": "number" },
@@ -56,6 +83,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "cafeId", "fullName", "username", "role", "phone", "monthlySalary", "shiftId", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Primary-admin issued Google Sign-In invitation for a secondary admin (doc ID = lowercase email).",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 254, "pattern": "^[^\\s@/]+@[^\\s@/]+\\.[^\\s@/]+$" },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending"] }
+      },
+      "required": ["email", "invitedBy", "createdAt", "expiresAt", "status"]
     },
     "Shift": {
       "title": "Shift",
@@ -282,10 +322,16 @@
             "CREATE_SHIFT_CLOSING",
             "UPDATE_SHIFT_CLOSING",
             "REBUILD_DAILY_SUMMARIES",
-            "EXPORT_BACKUP"
+            "EXPORT_BACKUP",
+            "CREATE_CAFE",
+            "UPDATE_CAFE",
+            "TOGGLE_CAFE_STATUS",
+            "CREATE_ADMIN_INVITE",
+            "CANCEL_ADMIN_INVITE",
+            "CLAIM_ADMIN_INVITE"
           ]
         },
-        "targetUid": { "type": "string", "maxLength": 180 },
+        "targetUid": { "type": "string", "maxLength": 256 },
         "targetUsername": { "type": "string", "maxLength": 100 },
         "performedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "performedByUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
@@ -536,7 +582,7 @@
       "description": "End-of-shift cash reconciliation record (id = cafeId_shiftKey_dateKey) preventing duplicate closing per shift per day.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
@@ -565,13 +611,13 @@
       "description": "In-app notification targeted to admin or specific worker with read status and navigation target.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recipientRole": { "type": "string", "enum": ["admin", "worker"] },
         "recipientUid": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "enum": ["cancel_request", "advance_request", "low_stock", "negative_stock", "forgot_checkout", "shift_closing_diff", "cancel_reviewed", "advance_reviewed", "payroll_approved"] },
         "targetTab": { "type": "string", "enum": ["cancellations", "advanceRequests", "inventory", "attendance", "shiftClosings", "orders", "payroll"] },
-        "referenceId": { "type": "string", "maxLength": 180 },
+        "referenceId": { "type": "string", "maxLength": 256 },
         "actorName": { "type": "string", "maxLength": 100 },
         "itemName": { "type": "string", "maxLength": 100 },
         "amount": { "type": "number" },
@@ -591,9 +637,21 @@
       "schema": { "$ref": "#/entities/SystemBootstrap" },
       "description": "System initialization status flag."
     },
+    "/owners/{uid}": {
+      "schema": { "$ref": "#/entities/OwnerAccount" },
+      "description": "Platform owner marker documents (Console-managed)."
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
       "description": "Trusted admin role marker documents."
+    },
+    "/adminInvites/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Google Sign-In invitations for additional cafe admins."
+    },
+    "/cafeCodes/{cafeCode}": {
+      "schema": { "$ref": "#/entities/CafeCodeLookup" },
+      "description": "Public pre-login cafeCode lookup table."
     },
     "/cafes/{cafeId}": {
       "schema": { "$ref": "#/entities/Cafe" },

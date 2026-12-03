@@ -24,7 +24,7 @@ export function isCapacitorNativeRuntime(): boolean {
  * Single central factory choosing between MockWifiProvider (Web / Test Mode)
  * and CapacitorWifiProvider (Native Android Build with mockModeEnabled === false).
  */
-export function getWifiProvider(mockModeEnabled: boolean = true): ResolvedWifiProvider {
+export function getWifiProvider(mockModeEnabled: boolean = false): ResolvedWifiProvider {
   const isNative = isCapacitorNativeRuntime();
 
   if (isNative && !mockModeEnabled) {

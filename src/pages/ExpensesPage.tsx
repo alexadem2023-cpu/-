@@ -35,7 +35,7 @@ import {
   RecurringExpense,
 } from '../types/models';
 import {getCurrentMonthKey} from '../utils/attendance';
-import {DEFAULT_CAFE_ID, getLocalizedName} from '../utils/formatters';
+import {getLocalizedName} from '../utils/formatters';
 import {getTodayDateKey, roundTND} from '../utils/units';
 
 interface ExpensesPageProps {
@@ -53,7 +53,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
 }) => {
   const {t, language, formatCurrency} = useSettings();
   const {user: adminUser} = useAuth();
-  const cafeId = adminUser?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = adminUser?.cafeId || '';
 
   const [subTab, setSubTab] = useState<ExpenseSubTab>('expenses');
   const [monthFilter, setMonthFilter] = useState<string>(getCurrentMonthKey());
@@ -119,6 +119,12 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   };
 
   const loadExpensesFirstPage = useCallback(async () => {
+    if (!cafeId) {
+      setExpensesList([]);
+      setHasMore(false);
+      setLoadingExpenses(false);
+      return;
+    }
     setLoadingExpenses(true);
     setErrorMsg(null);
     try {
@@ -144,7 +150,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   }, [loadExpensesFirstPage]);
 
   const handleLoadMore = async () => {
-    if (!hasMore || loadingMore) return;
+    if (!cafeId || !hasMore || loadingMore) return;
     setLoadingMore(true);
     try {
       const res = await fetchExpensesPage({
@@ -221,7 +227,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
 
   const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!cafeId || !file) return;
     setUploadingReceipt(true);
     setReceiptStatusNote(null);
     try {

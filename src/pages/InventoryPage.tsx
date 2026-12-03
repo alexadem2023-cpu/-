@@ -30,7 +30,7 @@ import {
   SupplyInput,
   WasteInput,
 } from '../types/models';
-import {DEFAULT_CAFE_ID, formatDateTime} from '../utils/formatters';
+import {formatDateTime} from '../utils/formatters';
 import {formatQty} from '../utils/units';
 
 interface InventoryPageProps {
@@ -59,7 +59,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   const [busyDelete, setBusyDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const cafeId = adminUser?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = adminUser?.cafeId || '';
   const [pagedMovements, setPagedMovements] = useState<StockMovement[]>([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
   const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
@@ -67,6 +67,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   const [movementsCursor, setMovementsCursor] = useState<unknown | null>(null);
 
   const loadMovementsFirstPage = useCallback(async () => {
+    if (!cafeId) {
+      setPagedMovements([]);
+      setHasMoreMovements(false);
+      setLoadingMovements(false);
+      return;
+    }
     setLoadingMovements(true);
     try {
       const res = await fetchStockMovementsPage({
@@ -89,7 +95,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   }, [viewMode, loadMovementsFirstPage, movements.length]);
 
   const handleLoadMoreMovements = async () => {
-    if (!hasMoreMovements || loadingMoreMovements) return;
+    if (!cafeId || !hasMoreMovements || loadingMoreMovements) return;
     setLoadingMoreMovements(true);
     try {
       const res = await fetchStockMovementsPage({

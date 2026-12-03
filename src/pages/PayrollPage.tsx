@@ -36,7 +36,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {getCurrentMonthKey} from '../utils/attendance';
-import {DEFAULT_CAFE_ID, formatDateTime} from '../utils/formatters';
+import {formatDateTime} from '../utils/formatters';
 import {recomputePayrollFields} from '../utils/payroll';
 import {getTodayDateKey, roundTND} from '../utils/units';
 
@@ -92,7 +92,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
   const [printSlip, setPrintSlip] = useState<PayrollSlip | null>(null);
 
   const currentMonthKey = getCurrentMonthKey();
-  const cafeId = adminUser?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = adminUser?.cafeId || '';
   const isCurrentMonth = monthKey === currentMonthKey;
 
   const [historicalSlips, setHistoricalSlips] = useState<PayrollSlip[]>([]);
@@ -100,7 +100,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
   const [loadingHistorical, setLoadingHistorical] = useState(false);
 
   const loadHistoricalMonth = useCallback(async () => {
-    if (isCurrentMonth) return;
+    if (isCurrentMonth || !cafeId) return;
     setLoadingHistorical(true);
     try {
       const [mSlips, mAtt] = await Promise.all([

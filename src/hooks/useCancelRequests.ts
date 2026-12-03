@@ -37,13 +37,17 @@ export function useAdminCancelRequests(cafeId: string | undefined, enabled: bool
   return {requests, loading, error};
 }
 
-export function useWorkerCancelRequests(workerUid: string | undefined, enabled: boolean) {
+export function useWorkerCancelRequests(
+  cafeId: string | undefined,
+  workerUid: string | undefined,
+  enabled: boolean
+) {
   const [requests, setRequests] = useState<CancelRequest[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (!enabled || !workerUid) {
+    if (!enabled || !cafeId || !workerUid) {
       setRequests([]);
       setLoading(false);
       return;
@@ -51,6 +55,7 @@ export function useWorkerCancelRequests(workerUid: string | undefined, enabled: 
 
     setLoading(true);
     const unsubscribe = subscribeToWorkerCancelRequests(
+      cafeId,
       workerUid,
       (list) => {
         setRequests(list);
@@ -64,7 +69,7 @@ export function useWorkerCancelRequests(workerUid: string | undefined, enabled: 
     );
 
     return () => unsubscribe();
-  }, [workerUid, enabled]);
+  }, [cafeId, workerUid, enabled]);
 
   return {requests, loading, error};
 }

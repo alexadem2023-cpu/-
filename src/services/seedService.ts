@@ -1,16 +1,21 @@
 import {doc, serverTimestamp, writeBatch} from 'firebase/firestore';
 import {db, handleFirestoreError, OperationType} from '../config/firebase';
 import {InventoryUnit, RecipeItem, UserAccount} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {DEFAULT_CAFE_ID, requireCafeId} from '../utils/formatters';
 import {convertUnit, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
+import {getDefaultExpenseCategoriesForCafe} from './expenseService';
+
+function scopeSeedId(cafeId: string, rawId: string): string {
+  return cafeId === DEFAULT_CAFE_ID ? rawId : `${cafeId}_${rawId}`;
+}
 
 /**
  * Optional one-click seed utility for Admin:
  * Adds 4 standard categories, 8 raw inventory items, and 5 cafe products with recipes.
  */
 export async function seedDemoData(adminUser: UserAccount): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const now = serverTimestamp();
 
   const categories = [
@@ -18,7 +23,7 @@ export async function seedDemoData(adminUser: UserAccount): Promise<void> {
     {id: 'cat_juice', nameAr: 'عصير', nameEn: 'Juice', nameFr: 'Jus', sortOrder: 2},
     {id: 'cat_water', nameAr: 'ماء', nameEn: 'Water', nameFr: 'Eau', sortOrder: 3},
     {id: 'cat_other', nameAr: 'أخرى', nameEn: 'Other', nameFr: 'Autres', sortOrder: 4},
-  ];
+  ].map((c) => ({...c, id: scopeSeedId(cafeId, c.id)}));
 
   const inventoryItems: {
     id: string;
@@ -27,16 +32,25 @@ export async function seedDemoData(adminUser: UserAccount): Promise<void> {
     currentQty: number;
     minThreshold: number;
     unitCost: number;
-  }[] = [
-    {id: 'inv_coffee_beans', name: 'بن قهوة', unit: 'kg', currentQty: 15, minThreshold: 2, unitCost: 48.0},
-    {id: 'inv_milk', name: 'حليب', unit: 'L', currentQty: 24, minThreshold: 6, unitCost: 1.45},
-    {id: 'inv_sugar', name: 'سكر', unit: 'kg', currentQty: 10, minThreshold: 2, unitCost: 1.6},
-    {id: 'inv_cups', name: 'أكواب', unit: 'piece', currentQty: 250, minThreshold: 50, unitCost: 0.09},
-    {id: 'inv_lids', name: 'أغطية', unit: 'piece', currentQty: 250, minThreshold: 50, unitCost: 0.05},
-    {id: 'inv_water_bottles', name: 'مياه معدنية 0.5 لتر', unit: 'piece', currentQty: 72, minThreshold: 15, unitCost: 0.45},
-    {id: 'inv_oranges', name: 'برتقال طازج', unit: 'kg', currentQty: 12, minThreshold: 3, unitCost: 2.8},
-    {id: 'inv_cocoa', name: 'شوكولاتة بودرة', unit: 'kg', currentQty: 3, minThreshold: 0.5, unitCost: 22.0},
-  ];
+  }[] = (
+    [
+      {id: 'inv_coffee_beans', name: 'بن قهوة', unit: 'kg', currentQty: 15, minThreshold: 2, unitCost: 48.0},
+      {id: 'inv_milk', name: 'حليب', unit: 'L', currentQty: 24, minThreshold: 6, unitCost: 1.45},
+      {id: 'inv_sugar', name: 'سكر', unit: 'kg', currentQty: 10, minThreshold: 2, unitCost: 1.6},
+      {id: 'inv_cups', name: 'أكواب', unit: 'piece', currentQty: 250, minThreshold: 50, unitCost: 0.09},
+      {id: 'inv_lids', name: 'أغطية', unit: 'piece', currentQty: 250, minThreshold: 50, unitCost: 0.05},
+      {id: 'inv_water_bottles', name: 'مياه معدنية 0.5 لتر', unit: 'piece', currentQty: 72, minThreshold: 15, unitCost: 0.45},
+      {id: 'inv_oranges', name: 'برتقال طازج', unit: 'kg', currentQty: 12, minThreshold: 3, unitCost: 2.8},
+      {id: 'inv_cocoa', name: 'شوكولاتة بودرة', unit: 'kg', currentQty: 3, minThreshold: 0.5, unitCost: 22.0},
+    ] as {
+      id: string;
+      name: string;
+      unit: InventoryUnit;
+      currentQty: number;
+      minThreshold: number;
+      unitCost: number;
+    }[]
+  ).map((i) => ({...i, id: scopeSeedId(cafeId, i.id)}));
 
   const invLookup = new Map(inventoryItems.map((i) => [i.id, i]));
   const computeSeedCost = (recipe: RecipeItem[]) => {
@@ -49,7 +63,7 @@ export async function seedDemoData(adminUser: UserAccount): Promise<void> {
     return roundTND(cost);
   };
 
-  const products: {
+  const rawProducts: {
     id: string;
     nameAr: string;
     nameEn: string;
@@ -122,6 +136,13 @@ export async function seedDemoData(adminUser: UserAccount): Promise<void> {
       recipe: [{itemId: 'inv_water_bottles', quantity: 1, unit: 'piece'}],
     },
   ];
+
+  const products = rawProducts.map((p) => ({
+    ...p,
+    id: scopeSeedId(cafeId, p.id),
+    categoryId: scopeSeedId(cafeId, p.categoryId),
+    recipe: p.recipe.map((r) => ({...r, itemId: scopeSeedId(cafeId, r.itemId)})),
+  }));
 
   try {
     const batch = writeBatch(db);
@@ -207,9 +228,9 @@ export async function seedPayrollDemoData(params: {
   monthKey: string;
 }): Promise<number> {
   const {adminUser, workers, monthKey} = params;
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const activeWorkers = workers.filter(
-    (w) => w.role === 'worker' && w.status === 'active'
+    (w) => w.cafeId === cafeId && w.role === 'worker' && w.status === 'active'
   );
   if (activeWorkers.length === 0) return 0;
 
@@ -218,7 +239,10 @@ export async function seedPayrollDemoData(params: {
   const todayKey = `${monthKey}-05`;
 
   const firstWorker = activeWorkers[0];
-  const advId = `demo_adv_${firstWorker.uid.slice(0, 12)}_${monthKey.replace('-', '')}`;
+  const advId = scopeSeedId(
+    cafeId,
+    `demo_adv_${firstWorker.uid.slice(0, 12)}_${monthKey.replace('-', '')}`
+  );
   const advTotal = 200;
   const advInstallment = 50;
 
@@ -349,20 +373,11 @@ export async function seedExpensesDemoData(params: {
   monthKey: string;
 }): Promise<number> {
   const {adminUser, monthKey} = params;
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const now = serverTimestamp();
   const batch = writeBatch(db);
 
-  const defaultCats = [
-    {id: 'exp_cat_electricity', nameAr: 'كهرباء', nameEn: 'Electricity', nameFr: 'Électricité', sortOrder: 1},
-    {id: 'exp_cat_water', nameAr: 'ماء', nameEn: 'Water', nameFr: 'Eau', sortOrder: 2},
-    {id: 'exp_cat_internet', nameAr: 'إنترنت', nameEn: 'Internet', nameFr: 'Internet', sortOrder: 3},
-    {id: 'exp_cat_pinsport', nameAr: 'اشتراك Pinsport', nameEn: 'Pinsport Subscription', nameFr: 'Abonnement Pinsport', sortOrder: 4},
-    {id: 'exp_cat_rent', nameAr: 'إيجار', nameEn: 'Rent', nameFr: 'Loyer', sortOrder: 5},
-    {id: 'exp_cat_maintenance', nameAr: 'صيانة', nameEn: 'Maintenance', nameFr: 'Maintenance', sortOrder: 6},
-    {id: 'exp_cat_cleaning', nameAr: 'نظافة', nameEn: 'Cleaning', nameFr: 'Nettoyage', sortOrder: 7},
-    {id: 'exp_cat_other', nameAr: 'أخرى', nameEn: 'Other', nameFr: 'Autres', sortOrder: 8},
-  ];
+  const defaultCats = getDefaultExpenseCategoriesForCafe(cafeId);
 
   for (const cat of defaultCats) {
     batch.set(
@@ -390,8 +405,8 @@ export async function seedExpensesDemoData(params: {
   const pinsportCat = defaultCats[3];
   const cleanCat = defaultCats[6];
 
-  const recRentId = 'demo_rec_rent';
-  const recNetId = 'demo_rec_internet';
+  const recRentId = scopeSeedId(cafeId, 'demo_rec_rent');
+  const recNetId = scopeSeedId(cafeId, 'demo_rec_internet');
 
   batch.set(doc(db, 'recurringExpenses', recRentId), {
     id: recRentId,
@@ -447,7 +462,7 @@ export async function seedExpensesDemoData(params: {
       recurringId: recNetId,
     },
     {
-      id: `demo_exp_elec_${monthKey.replace('-', '')}`,
+      id: scopeSeedId(cafeId, `demo_exp_elec_${monthKey.replace('-', '')}`),
       amount: 148.5,
       expenseDate: `${monthKey}-08`,
       cat: elecCat,
@@ -456,7 +471,7 @@ export async function seedExpensesDemoData(params: {
       recurringId: '',
     },
     {
-      id: `demo_exp_water_${monthKey.replace('-', '')}`,
+      id: scopeSeedId(cafeId, `demo_exp_water_${monthKey.replace('-', '')}`),
       amount: 36.25,
       expenseDate: `${monthKey}-10`,
       cat: waterCat,
@@ -465,7 +480,7 @@ export async function seedExpensesDemoData(params: {
       recurringId: '',
     },
     {
-      id: `demo_exp_pinsport_${monthKey.replace('-', '')}`,
+      id: scopeSeedId(cafeId, `demo_exp_pinsport_${monthKey.replace('-', '')}`),
       amount: 90.0,
       expenseDate: `${monthKey}-12`,
       cat: pinsportCat,
@@ -474,7 +489,7 @@ export async function seedExpensesDemoData(params: {
       recurringId: '',
     },
     {
-      id: `demo_exp_clean_${monthKey.replace('-', '')}`,
+      id: scopeSeedId(cafeId, `demo_exp_clean_${monthKey.replace('-', '')}`),
       amount: 42.0,
       expenseDate: `${monthKey}-14`,
       cat: cleanCat,

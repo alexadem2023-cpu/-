@@ -40,7 +40,6 @@ import {
   getMonthKeysInRange,
   getWeekDateRange,
 } from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
 import {
   buildCsvContent,
   buildReportData,
@@ -70,7 +69,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 }) => {
   const {t, language, formatCurrency} = useSettings();
   const {user, cafe} = useAuth();
-  const cafeId = user?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = user?.cafeId || '';
 
   const todayKey = getTodayDateKey();
   const [preset, setPreset] = useState<RangePreset>('month');
@@ -114,6 +113,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   };
 
   const loadReportBundle = useCallback(async () => {
+    if (!cafeId) {
+      setLoading(false);
+      return;
+    }
     const start = fromDate <= toDate ? fromDate : toDate;
     const end = fromDate <= toDate ? toDate : fromDate;
     const monthKeys = getMonthKeysInRange(start, end);

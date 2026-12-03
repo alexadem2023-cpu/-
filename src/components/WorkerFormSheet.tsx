@@ -82,7 +82,7 @@ export const WorkerFormSheet: React.FC<WorkerFormSheetProps> = ({
         setError(t.auth.errors.invalidUsernameFormat);
         return;
       }
-      if (password.length < 6) {
+      if (password.length < 8) {
         setError(t.auth.errors.weakPassword);
         return;
       }
@@ -178,7 +178,7 @@ export const WorkerFormSheet: React.FC<WorkerFormSheetProps> = ({
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
               dir="ltr"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

@@ -29,11 +29,32 @@ service cloud.firestore {
     }
 
     function isValidCompositeId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 180 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 256 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidCafeId(id) {
       return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCafeCode(code) {
+      return code is string && code.size() >= 2 && code.size() <= 40 && code.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$');
+    }
+
+    function isValidEmailId(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 254
+        && email == email.lower()
+        && email.matches('^[^\\s@/]+@[^\\s@/]+\\.[^\\s@/]+$');
+    }
+
+    function isSignedInWithVerifiedGoogle() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 5
+        && request.auth.token.email.size() <= 254;
     }
 
     function isValidDateKey(dateKey) {
@@ -48,18 +69,53 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/system/bootstrap);
     }
 
-    function isAdmin() {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    function callerUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    function isActiveUser() {
+    function isOwner() {
       return isSignedIn()
+        && exists(/databases/$(database)/documents/owners/$(request.auth.uid));
+    }
+
+    function isCafeActive(cafeId) {
+      return (
+        cafeId == 'cafe_main'
+        && !exists(/databases/$(database)/documents/cafes/cafe_main)
+      ) || (
+        exists(/databases/$(database)/documents/cafes/$(cafeId))
+        && (!('status' in get(/databases/$(database)/documents/cafes/$(cafeId)).data)
+          || get(/databases/$(database)/documents/cafes/$(cafeId)).data.status == 'active')
+      );
+    }
+
+    function isActiveUserInCafe(cafeId) {
+      return isSignedIn()
+        && isValidCafeId(cafeId)
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+        && callerUser().status == 'active'
+        && callerUser().cafeId == cafeId
+        && isCafeActive(callerUser().cafeId);
+    }
+
+    function isAdminInCafe(cafeId) {
+      return isActiveUserInCafe(cafeId)
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && callerUser().role == 'admin';
+    }
+
+    function isPrimaryAdminInCafe(cafeId) {
+      return isAdminInCafe(cafeId)
+        && exists(/databases/$(database)/documents/system/bootstrap)
+        && exists(/databases/$(database)/documents/cafes/$(cafeId))
+        && get(/databases/$(database)/documents/cafes/$(cafeId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isPrimaryAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/system/bootstrap)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isPrimaryAdminInCafe(callerUser().cafeId);
     }
 
     function isValidUnit(unit) {
@@ -84,14 +140,31 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCafeCodeLookup(data, targetCode) {
+      return data.keys().hasAll(['cafeCode', 'cafeId', 'status', 'isLegacyEmail', 'updatedAt'])
+        && data.keys().hasOnly(['cafeCode', 'cafeId', 'status', 'isLegacyEmail', 'updatedAt'])
+        && isValidCafeCode(data.cafeCode)
+        && data.cafeCode == targetCode
+        && isValidCafeId(data.cafeId)
+        && data.status in ['active', 'suspended']
+        && data.isLegacyEmail is bool
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCafe(data, targetCafeId) {
       return data.keys().hasAll(['cafeId', 'name', 'currency', 'paymentMethod', 'ownerUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['cafeId', 'name', 'currency', 'paymentMethod', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'cafeId', 'cafeCode', 'name', 'currency', 'paymentMethod',
+          'status', 'isLegacyEmail', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
         && isValidCafeId(data.cafeId)
         && data.cafeId == targetCafeId
+        && (!('cafeCode' in data) || isValidCafeCode(data.cafeCode))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.currency == 'TND'
         && data.paymentMethod == 'cash_only'
+        && (!('status' in data) || data.status in ['active', 'suspended'])
+        && (!('isLegacyEmail' in data) || data.isLegacyEmail is bool)
         && isValidId(data.ownerUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -104,7 +177,7 @@ service cloud.firestore {
           'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'cafeId', 'fullName', 'username', 'role',
+          'uid', 'cafeId', 'fullName', 'username', 'email', 'role',
           'phone', 'monthlySalary', 'shiftId', 'restDays', 'status',
           'createdBy', 'createdAt', 'updatedAt'
         ])
@@ -113,6 +186,7 @@ service cloud.firestore {
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
         && data.username is string && data.username.size() >= 3 && data.username.size() <= 40
         && data.username.matches('^[a-zA-Z0-9._-]+$')
+        && (!('email' in data) || isValidEmailId(data.email))
         && (data.role == 'admin' || data.role == 'worker')
         && data.phone is string && data.phone.size() <= 24
         && (data.monthlySalary is int || data.monthlySalary is float)
@@ -128,6 +202,17 @@ service cloud.firestore {
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminInvite(data, targetEmail) {
+      return data.keys().hasAll(['email', 'invitedBy', 'createdAt', 'expiresAt', 'status'])
+        && data.keys().hasOnly(['email', 'invitedBy', 'createdAt', 'expiresAt', 'status'])
+        && isValidEmailId(data.email)
+        && data.email == targetEmail
+        && isValidId(data.invitedBy)
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp
+        && data.status == 'pending';
     }
 
     function isValidShift(data, targetShiftId) {
@@ -707,7 +792,13 @@ service cloud.firestore {
         'CREATE_SHIFT_CLOSING',
         'UPDATE_SHIFT_CLOSING',
         'REBUILD_DAILY_SUMMARIES',
-        'EXPORT_BACKUP'
+        'EXPORT_BACKUP',
+        'CREATE_CAFE',
+        'UPDATE_CAFE',
+        'TOGGLE_CAFE_STATUS',
+        'CREATE_ADMIN_INVITE',
+        'CANCEL_ADMIN_INVITE',
+        'CLAIM_ADMIN_INVITE'
       ];
     }
 
@@ -837,7 +928,7 @@ service cloud.firestore {
         && isValidId(data.id) && data.id == targetLogId
         && isValidCafeId(data.cafeId)
         && isValidAuditAction(data.action)
-        && data.targetUid is string && data.targetUid.size() <= 180
+        && data.targetUid is string && data.targetUid.size() <= 256
         && data.targetUsername is string && data.targetUsername.size() <= 100
         && isValidId(data.performedByUid)
         && data.performedByUid == request.auth.uid
@@ -914,7 +1005,7 @@ service cloud.firestore {
           'cancellations', 'advanceRequests', 'inventory', 'attendance',
           'shiftClosings', 'orders', 'payroll'
         ]
-        && data.referenceId is string && data.referenceId.size() <= 180
+        && data.referenceId is string && data.referenceId.size() <= 256
         && data.actorName is string && data.actorName.size() <= 100
         && data.itemName is string && data.itemName.size() <= 100
         && (data.amount is int || data.amount is float) && data.amount >= -10000000 && data.amount <= 10000000
@@ -928,8 +1019,9 @@ service cloud.firestore {
     }
 
     // --- Cross-Document & Relational Verification Helpers ---
-    function matchesSaleMovement(itemId, existingUnit, qtyDiff, movData) {
-      return movData.type == 'sale'
+    function matchesSaleMovement(itemId, existingUnit, targetCafeId, qtyDiff, movData) {
+      return movData.cafeId == targetCafeId
+        && movData.type == 'sale'
         && movData.performedByUid == request.auth.uid
         && movData.itemId == itemId
         && movData.unit == existingUnit
@@ -937,7 +1029,8 @@ service cloud.firestore {
     }
 
     function matchesOrderForSummaryCreate(data, ord) {
-      return ord.workerUid == request.auth.uid
+      return ord.cafeId == data.cafeId
+        && ord.workerUid == request.auth.uid
         && ord.dateKey == data.dateKey
         && ord.status == 'completed'
         && math.abs(data.totalSales - ord.totalAmount) < 0.002
@@ -945,7 +1038,8 @@ service cloud.firestore {
     }
 
     function matchesOrderForSummaryUpdate(data, prev, ord) {
-      return ord.workerUid == request.auth.uid
+      return ord.cafeId == data.cafeId
+        && ord.workerUid == request.auth.uid
         && ord.dateKey == data.dateKey
         && ord.status == 'completed'
         && math.abs(data.totalSales - (prev.totalSales + ord.totalAmount)) < 0.002
@@ -992,43 +1086,171 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Console-managed platform owners: client writes unconditionally forbidden.
+    match /owners/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
     match /admins/{uid} {
-      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow get: if isValidId(uid) && isSignedIn() && (
+        request.auth.uid == uid
+        || (resource != null && isAdminInCafe(existing().cafeId))
+      );
       allow list: if false;
       allow create: if isValidId(uid)
         && isSignedIn()
-        && uid == request.auth.uid
-        && isNotBootstrapped()
         && isValidAdminMarker(incoming(), uid)
         && incoming().createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/system/bootstrap);
+        && (
+          (
+            uid == request.auth.uid
+            && isNotBootstrapped()
+            && existsAfter(/databases/$(database)/documents/system/bootstrap)
+          )
+          ||
+          (
+            uid == request.auth.uid
+            && isSignedInWithVerifiedGoogle()
+            && !isNotBootstrapped()
+            && incoming().cafeId == get(/databases/$(database)/documents/system/bootstrap).data.cafeId
+            && exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.status == 'pending'
+            && get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.expiresAt > request.time
+            && !existsAfter(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && existsAfter(/databases/$(database)/documents/users/$(uid))
+            && getAfter(/databases/$(database)/documents/users/$(uid)).data.role == 'admin'
+            && getAfter(/databases/$(database)/documents/users/$(uid)).data.cafeId == incoming().cafeId
+          )
+        );
       allow update, delete: if false;
     }
 
+    match /adminInvites/{inviteEmail} {
+      allow get: if isValidEmailId(inviteEmail) && (
+        isPrimaryAdmin()
+        || (isSignedInWithVerifiedGoogle() && request.auth.token.email.lower() == inviteEmail)
+      );
+      allow list: if isPrimaryAdmin();
+      allow create: if isValidEmailId(inviteEmail)
+        && isPrimaryAdmin()
+        && isValidAdminInvite(incoming(), inviteEmail)
+        && incoming().invitedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(7, 'd');
+      allow update: if false;
+      allow delete: if isValidEmailId(inviteEmail) && (
+        isPrimaryAdmin()
+        || (
+          isSignedInWithVerifiedGoogle()
+          && request.auth.token.email.lower() == inviteEmail
+          && exists(/databases/$(database)/documents/system/bootstrap)
+          && existing().status == 'pending'
+          && existing().expiresAt > request.time
+          && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    match /cafeCodes/{cafeCode} {
+      allow get: if isValidCafeCode(cafeCode);
+      allow list: if isOwner();
+      allow create: if isValidCafeCode(cafeCode)
+        && isSignedIn()
+        && isValidCafeCodeLookup(incoming(), cafeCode)
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isNotBootstrapped()
+            && existsAfter(/databases/$(database)/documents/system/bootstrap)
+          )
+          ||
+          (
+            isOwner()
+            && !(cafeCode in ['cafe-main', 'legacy'])
+            && existsAfter(/databases/$(database)/documents/cafes/$(incoming().cafeId))
+          )
+        );
+      allow update: if isValidCafeCode(cafeCode)
+        && isOwner()
+        && isValidCafeCodeLookup(incoming(), cafeCode)
+        && incoming().cafeCode == existing().cafeCode
+        && incoming().cafeId == existing().cafeId
+        && incoming().isLegacyEmail == existing().isLegacyEmail
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
     match /cafes/{cafeId} {
-      allow get: if isValidCafeId(cafeId) && isActiveUser();
-      allow list: if false;
+      allow get: if isValidCafeId(cafeId) && (
+        isOwner()
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && callerUser().cafeId == cafeId
+        )
+      );
+      allow list: if isOwner();
       allow create: if isValidCafeId(cafeId)
         && isSignedIn()
-        && isNotBootstrapped()
         && isValidCafe(incoming(), cafeId)
-        && incoming().ownerUid == request.auth.uid
+        && 'cafeCode' in incoming()
+        && 'status' in incoming()
+        && 'isLegacyEmail' in incoming()
+        && incoming().status == 'active'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/system/bootstrap);
+        && (
+          (
+            isNotBootstrapped()
+            && incoming().ownerUid == request.auth.uid
+            && incoming().isLegacyEmail == true
+            && existsAfter(/databases/$(database)/documents/system/bootstrap)
+          )
+          ||
+          (
+            isOwner()
+            && incoming().isLegacyEmail == false
+            && !(incoming().cafeCode in ['cafe-main', 'legacy'])
+            && cafeId != 'cafe_main'
+            && existsAfter(/databases/$(database)/documents/cafeCodes/$(incoming().cafeCode))
+            && existsAfter(/databases/$(database)/documents/admins/$(incoming().ownerUid))
+            && existsAfter(/databases/$(database)/documents/users/$(incoming().ownerUid))
+            && existsAfter(/databases/$(database)/documents/cafeSettings/$(cafeId))
+          )
+        );
       allow update: if isValidCafeId(cafeId)
-        && isAdmin()
         && isValidCafe(incoming(), cafeId)
         && incoming().cafeId == existing().cafeId
+        && incoming().currency == existing().currency
+        && incoming().paymentMethod == existing().paymentMethod
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+        && (
+          (
+            isAdminInCafe(cafeId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          )
+          ||
+          (
+            isOwner()
+            && (!('cafeCode' in existing()) || incoming().cafeCode == existing().cafeCode)
+            && (!('isLegacyEmail' in existing()) || incoming().isLegacyEmail == existing().isLegacyEmail)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'status', 'cafeCode', 'isLegacyEmail', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if false;
     }
 
     match /cafeSettings/{cafeId} {
-      allow get: if isValidCafeId(cafeId) && isActiveUser();
+      allow get: if isValidCafeId(cafeId) && isActiveUserInCafe(cafeId);
       allow list: if false;
       allow create: if isValidCafeId(cafeId)
         && isSignedIn()
@@ -1036,11 +1258,12 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isAdminInCafe(cafeId)
           || (isNotBootstrapped() && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)))
+          || (isOwner() && existsAfter(/databases/$(database)/documents/cafes/$(cafeId)))
         );
       allow update: if isValidCafeId(cafeId)
-        && isAdmin()
+        && isAdminInCafe(cafeId)
         && isValidCafeSettings(incoming(), cafeId)
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
@@ -1048,8 +1271,11 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && isSignedIn() && (
+        request.auth.uid == userId
+        || (resource != null && isAdminInCafe(existing().cafeId))
+      );
+      allow list: if isSignedIn() && isAdminInCafe(resource.data.cafeId);
 
       allow create: if isValidId(userId)
         && isSignedIn()
@@ -1068,45 +1294,94 @@ service cloud.firestore {
           )
           ||
           (
-            isAdmin()
-            && incoming().role == 'worker'
-            && (incoming().shiftId == '' || exists(/databases/$(database)/documents/shifts/$(incoming().shiftId)))
+            userId == request.auth.uid
+            && isSignedInWithVerifiedGoogle()
+            && !isNotBootstrapped()
+            && incoming().role == 'admin'
+            && incoming().status == 'active'
+            && incoming().shiftId == ''
+            && 'email' in incoming()
+            && incoming().email == incoming().email.lower()
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().cafeId == get(/databases/$(database)/documents/system/bootstrap).data.cafeId
+            && isCafeActive(incoming().cafeId)
+            && exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.status == 'pending'
+            && get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.expiresAt > request.time
+            && !existsAfter(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.cafeId == incoming().cafeId
+          )
+          ||
+          (
+            incoming().role == 'worker'
+            && isAdminInCafe(incoming().cafeId)
+            && (
+              incoming().shiftId == ''
+              || (
+                exists(/databases/$(database)/documents/shifts/$(incoming().shiftId))
+                && get(/databases/$(database)/documents/shifts/$(incoming().shiftId)).data.cafeId == incoming().cafeId
+              )
+            )
           )
         );
 
       allow update: if isValidId(userId)
-        && isAdmin()
         && isValidUserAccount(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().cafeId == existing().cafeId
         && incoming().username == existing().username
+        && (
+          (!('email' in existing()) && !('email' in incoming()))
+          || ('email' in existing() && 'email' in incoming() && incoming().email == existing().email)
+        )
         && incoming().role == existing().role
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (incoming().shiftId == '' || exists(/databases/$(database)/documents/shifts/$(incoming().shiftId)))
-        && !(userId == request.auth.uid && incoming().status != 'active')
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'phone', 'monthlySalary', 'shiftId', 'restDays', 'status', 'updatedAt'
-        ]);
+        && (
+          (
+            existing().role == 'worker'
+            && isAdminInCafe(existing().cafeId)
+            && (
+              incoming().shiftId == ''
+              || (
+                exists(/databases/$(database)/documents/shifts/$(incoming().shiftId))
+                && get(/databases/$(database)/documents/shifts/$(incoming().shiftId)).data.cafeId == existing().cafeId
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'monthlySalary', 'shiftId', 'restDays', 'status', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            existing().role == 'admin'
+            && isPrimaryAdminInCafe(existing().cafeId)
+            && userId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidId(userId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && userId != request.auth.uid
         && existing().role == 'worker';
     }
 
     match /shifts/{shiftId} {
-      allow get: if isValidId(shiftId) && isActiveUser();
-      allow list: if isAdmin();
+      allow get: if isValidId(shiftId) && isActiveUserInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(shiftId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidShift(incoming(), shiftId)
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(shiftId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidShift(incoming(), shiftId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1114,13 +1389,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startTime', 'endTime', 'updatedAt']);
-      allow delete: if isValidId(shiftId) && isAdmin();
+      allow delete: if isValidId(shiftId) && isAdminInCafe(existing().cafeId);
     }
 
     match /inventory/{itemId} {
-      allow get, list: if isActiveUser();
+      allow get: if isValidId(itemId) && isActiveUserInCafe(existing().cafeId);
+      allow list: if isActiveUserInCafe(resource.data.cafeId);
       allow create: if isValidId(itemId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidInventoryItem(incoming(), itemId)
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
@@ -1133,10 +1409,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isAdminInCafe(existing().cafeId)
           ||
           (
-            isActiveUser()
+            isActiveUserInCafe(existing().cafeId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['currentQty', 'lastMovementId', 'updatedAt'])
             && incoming().currentQty < existing().currentQty
             && incoming().lastMovementId != ''
@@ -1144,29 +1420,36 @@ service cloud.firestore {
             && matchesSaleMovement(
               itemId,
               existing().unit,
+              existing().cafeId,
               existing().currentQty - incoming().currentQty,
               getAfter(/databases/$(database)/documents/stockMovements/$(incoming().lastMovementId)).data
             )
           )
         );
-      allow delete: if isValidId(itemId) && isAdmin();
+      allow delete: if isValidId(itemId) && isAdminInCafe(existing().cafeId);
     }
 
     match /stockMovements/{movementId} {
-      allow get, list: if isAdmin();
+      allow get: if isValidId(movementId) && isAdminInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(movementId)
         && isValidStockMovement(incoming(), movementId)
         && incoming().performedByUid == request.auth.uid
         && incoming().createdAt == request.time
         && (
-          isAdmin()
+          (
+            isAdminInCafe(incoming().cafeId)
+            && existsAfter(/databases/$(database)/documents/inventory/$(incoming().itemId))
+            && getAfter(/databases/$(database)/documents/inventory/$(incoming().itemId)).data.cafeId == incoming().cafeId
+          )
           ||
           (
-            isActiveUser()
+            isActiveUserInCafe(incoming().cafeId)
             && incoming().type == 'sale'
             && incoming().quantityDelta < 0
             && incoming().orderId != ''
             && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.cafeId == incoming().cafeId
             && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.workerUid == request.auth.uid
           )
         );
@@ -1174,15 +1457,16 @@ service cloud.firestore {
     }
 
     match /categories/{categoryId} {
-      allow get, list: if isActiveUser();
+      allow get: if isValidId(categoryId) && isActiveUserInCafe(existing().cafeId);
+      allow list: if isActiveUserInCafe(resource.data.cafeId);
       allow create: if isValidId(categoryId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidCategory(incoming(), categoryId)
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(categoryId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidCategory(incoming(), categoryId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1190,20 +1474,39 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['nameAr', 'nameEn', 'nameFr', 'sortOrder', 'updatedAt']);
-      allow delete: if isValidId(categoryId) && isAdmin();
+      allow delete: if isValidId(categoryId) && isAdminInCafe(existing().cafeId);
     }
 
     match /products/{productId} {
-      allow get, list: if isActiveUser();
+      allow get: if isValidId(productId) && isActiveUserInCafe(existing().cafeId);
+      allow list: if isActiveUserInCafe(resource.data.cafeId);
       allow create: if isValidId(productId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidProduct(incoming(), productId)
+        && existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && getAfter(/databases/$(database)/documents/categories/$(incoming().categoryId)).data.cafeId == incoming().cafeId
+        && (
+          incoming().recipe.size() == 0
+          || (
+            existsAfter(/databases/$(database)/documents/inventory/$(incoming().recipe[0].itemId))
+            && getAfter(/databases/$(database)/documents/inventory/$(incoming().recipe[0].itemId)).data.cafeId == incoming().cafeId
+          )
+        )
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(productId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidProduct(incoming(), productId)
+        && existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && getAfter(/databases/$(database)/documents/categories/$(incoming().categoryId)).data.cafeId == existing().cafeId
+        && (
+          incoming().recipe.size() == 0
+          || (
+            existsAfter(/databases/$(database)/documents/inventory/$(incoming().recipe[0].itemId))
+            && getAfter(/databases/$(database)/documents/inventory/$(incoming().recipe[0].itemId)).data.cafeId == existing().cafeId
+          )
+        )
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
         && incoming().createdBy == existing().createdBy
@@ -1213,21 +1516,23 @@ service cloud.firestore {
           'nameAr', 'nameEn', 'nameFr', 'categoryId', 'price',
           'imageUrl', 'isActive', 'recipe', 'computedCost', 'updatedAt'
         ]);
-      allow delete: if isValidId(productId) && isAdmin();
+      allow delete: if isValidId(productId) && isAdminInCafe(existing().cafeId);
     }
 
     match /counters/{counterId} {
-      allow get: if isValidId(counterId) && isActiveUser();
-      allow list: if isAdmin();
+      allow get: if isValidId(counterId) && isActiveUserInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(counterId)
-        && isActiveUser()
+        && isActiveUserInCafe(incoming().cafeId)
         && isValidCounter(incoming(), counterId)
+        && incoming().id.matches('^' + incoming().cafeId + '_[0-9]{8}$')
         && incoming().seq == 1
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.cafeId == incoming().cafeId
         && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.workerUid == request.auth.uid;
       allow update: if isValidId(counterId)
-        && isActiveUser()
+        && isActiveUserInCafe(existing().cafeId)
         && isValidCounter(incoming(), counterId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1236,44 +1541,46 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['seq', 'lastOrderId', 'updatedAt'])
         && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.cafeId == existing().cafeId
         && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.workerUid == request.auth.uid;
       allow delete: if false;
     }
 
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
-        isAdmin()
-        || (isActiveUser() && (
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && (
           existing().workerUid == request.auth.uid
           || (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId != ''
-            && existing().shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+            callerUser().shiftId != ''
+            && existing().shiftId == callerUser().shiftId
           )
         ))
       );
-      allow list: if isAdmin() || (
-        isActiveUser() && (
+      allow list: if isAdminInCafe(resource.data.cafeId) || (
+        isActiveUserInCafe(resource.data.cafeId) && (
           resource.data.workerUid == request.auth.uid
           || (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId != ''
-            && resource.data.shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+            callerUser().shiftId != ''
+            && resource.data.shiftId == callerUser().shiftId
           )
         )
       );
       allow create: if isValidId(orderId)
-        && isActiveUser()
+        && isActiveUserInCafe(incoming().cafeId)
         && isValidOrder(incoming(), orderId)
         && 'totalCost' in incoming()
         && 'costAtSale' in incoming().items[0]
         && orderItemsMatchCatalog(incoming().items, incoming().totalAmount, incoming().cafeId)
         && incoming().workerUid == request.auth.uid
+        && incoming().shiftId == callerUser().shiftId
         && incoming().status == 'completed'
         && incoming().cancelReason == ''
         && incoming().cancelledByUid == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(orderId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidOrder(incoming(), orderId)
         && existing().status == 'completed'
         && incoming().status == 'cancelled'
@@ -1296,11 +1603,13 @@ service cloud.firestore {
 
     match /cancelRequests/{requestId} {
       allow get: if isValidId(requestId) && (
-        isAdmin() || (isActiveUser() && existing().requestedByUid == request.auth.uid)
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && existing().requestedByUid == request.auth.uid)
       );
-      allow list: if isAdmin() || (isActiveUser() && resource.data.requestedByUid == request.auth.uid);
+      allow list: if isAdminInCafe(resource.data.cafeId)
+        || (isActiveUserInCafe(resource.data.cafeId) && resource.data.requestedByUid == request.auth.uid);
       allow create: if isValidId(requestId)
-        && isActiveUser()
+        && isActiveUserInCafe(incoming().cafeId)
         && isValidCancelRequest(incoming(), requestId)
         && incoming().requestedByUid == request.auth.uid
         && incoming().status == 'pending'
@@ -1310,9 +1619,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.cafeId == incoming().cafeId
         && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'completed';
       allow update: if isValidId(requestId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidCancelRequest(incoming(), requestId)
         && existing().status == 'pending'
         && incoming().status in ['approved', 'rejected']
@@ -1335,31 +1645,35 @@ service cloud.firestore {
 
     match /attendanceLocks/{workerUid} {
       allow get: if isValidId(workerUid) && (
-        isAdmin() || (isActiveUser() && request.auth.uid == workerUid)
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && request.auth.uid == workerUid)
       );
-      allow list: if isAdmin();
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(workerUid)
         && isValidAttendanceLock(incoming(), workerUid)
         && (
-          isAdmin()
+          isAdminInCafe(incoming().cafeId)
           || (
-            isActiveUser()
+            isActiveUserInCafe(incoming().cafeId)
             && request.auth.uid == workerUid
             && incoming().checkInAt == request.time
             && !exists(/databases/$(database)/documents/attendanceLocks/$(workerUid))
             && existsAfter(/databases/$(database)/documents/attendance/$(incoming().attendanceId))
+            && getAfter(/databases/$(database)/documents/attendance/$(incoming().attendanceId)).data.cafeId == incoming().cafeId
           )
         );
       allow update: if isValidId(workerUid)
-        && isAdmin()
-        && isValidAttendanceLock(incoming(), workerUid);
+        && isAdminInCafe(existing().cafeId)
+        && isValidAttendanceLock(incoming(), workerUid)
+        && incoming().cafeId == existing().cafeId;
       allow delete: if isValidId(workerUid) && (
-        isAdmin()
+        isAdminInCafe(existing().cafeId)
         || (
-          isActiveUser()
+          isActiveUserInCafe(existing().cafeId)
           && request.auth.uid == workerUid
           && exists(/databases/$(database)/documents/attendanceLocks/$(workerUid))
           && existsAfter(/databases/$(database)/documents/attendance/$(existing().attendanceId))
+          && getAfter(/databases/$(database)/documents/attendance/$(existing().attendanceId)).data.cafeId == existing().cafeId
           && getAfter(/databases/$(database)/documents/attendance/$(existing().attendanceId)).data.checkOutAt != null
         )
       );
@@ -1367,23 +1681,22 @@ service cloud.firestore {
 
     match /attendance/{attendanceId} {
       allow get: if isValidId(attendanceId) && (
-        isAdmin() || (isActiveUser() && existing().workerUid == request.auth.uid)
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && existing().workerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || (
-        isActiveUser() && resource.data.workerUid == request.auth.uid
-      );
+      allow list: if isAdminInCafe(resource.data.cafeId)
+        || (isActiveUserInCafe(resource.data.cafeId) && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(attendanceId)
         && isValidAttendance(incoming(), attendanceId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           (
-            isSignedIn()
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            isActiveUserInCafe(incoming().cafeId)
             && exists(/databases/$(database)/documents/cafeSettings/$(incoming().cafeId))
             && checkWorkerAttendanceCreate(
               incoming(),
-              get(/databases/$(database)/documents/users/$(request.auth.uid)).data,
+              callerUser(),
               get(/databases/$(database)/documents/cafeSettings/$(incoming().cafeId)).data
             )
             && (
@@ -1406,10 +1719,20 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid))
             && existsAfter(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid))
             && getAfter(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid)).data.attendanceId == attendanceId
+            && getAfter(/databases/$(database)/documents/attendanceLocks/$(request.auth.uid)).data.cafeId == incoming().cafeId
           )
           ||
           (
-            isAdmin()
+            isAdminInCafe(incoming().cafeId)
+            && exists(/databases/$(database)/documents/users/$(incoming().workerUid))
+            && get(/databases/$(database)/documents/users/$(incoming().workerUid)).data.cafeId == incoming().cafeId
+            && (
+              incoming().shiftId == ''
+              || (
+                exists(/databases/$(database)/documents/shifts/$(incoming().shiftId))
+                && get(/databases/$(database)/documents/shifts/$(incoming().shiftId)).data.cafeId == incoming().cafeId
+              )
+            )
             && incoming().isManualEdit == true
             && incoming().manualEditReason.size() >= 2
             && incoming().editedByUid == request.auth.uid
@@ -1425,7 +1748,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            isActiveUser()
+            isActiveUserInCafe(existing().cafeId)
             && existing().workerUid == request.auth.uid
             && existing().checkOutAt == null
             && incoming().checkOutAt == request.time
@@ -1437,32 +1760,34 @@ service cloud.firestore {
           )
           ||
           (
-            isAdmin()
+            isAdminInCafe(existing().cafeId)
             && incoming().isManualEdit == true
             && incoming().manualEditReason.size() >= 2
             && incoming().editedByUid == request.auth.uid
             && incoming().editedByUsername != ''
           )
         );
-      allow delete: if isValidId(attendanceId) && isAdmin();
+      allow delete: if isValidId(attendanceId) && isAdminInCafe(existing().cafeId);
     }
 
     // --- Phase 4: Cash Advances, Advance Requests & Deterministic Payroll ---
     match /advances/{advanceId} {
       allow get: if isValidId(advanceId) && (
-        isAdmin() || (isActiveUser() && existing().workerUid == request.auth.uid)
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && existing().workerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || (
-        isActiveUser() && resource.data.workerUid == request.auth.uid
-      );
+      allow list: if isAdminInCafe(resource.data.cafeId)
+        || (isActiveUserInCafe(resource.data.cafeId) && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(advanceId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidCashAdvance(incoming(), advanceId)
+        && exists(/databases/$(database)/documents/users/$(incoming().workerUid))
+        && get(/databases/$(database)/documents/users/$(incoming().workerUid)).data.cafeId == incoming().cafeId
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(advanceId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidCashAdvance(incoming(), advanceId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1475,18 +1800,18 @@ service cloud.firestore {
           'remainingBalance', 'installmentAmount', 'installmentsCount',
           'paidInstallmentsCount', 'deferredMonths', 'note', 'status', 'updatedAt'
         ]);
-      allow delete: if isValidId(advanceId) && isAdmin();
+      allow delete: if isValidId(advanceId) && isAdminInCafe(existing().cafeId);
     }
 
     match /advanceRequests/{requestId} {
       allow get: if isValidId(requestId) && (
-        isAdmin() || (isActiveUser() && existing().workerUid == request.auth.uid)
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && existing().workerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || (
-        isActiveUser() && resource.data.workerUid == request.auth.uid
-      );
+      allow list: if isAdminInCafe(resource.data.cafeId)
+        || (isActiveUserInCafe(resource.data.cafeId) && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(requestId)
-        && isActiveUser()
+        && isActiveUserInCafe(incoming().cafeId)
         && isValidAdvanceRequest(incoming(), requestId)
         && incoming().workerUid == request.auth.uid
         && incoming().status == 'pending'
@@ -1497,7 +1822,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(requestId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidAdvanceRequest(incoming(), requestId)
         && existing().status == 'pending'
         && incoming().status in ['approved', 'rejected']
@@ -1514,33 +1839,35 @@ service cloud.firestore {
           'status', 'reviewedByUid', 'reviewedByUsername',
           'reviewNote', 'createdAdvanceId', 'updatedAt'
         ]);
-      allow delete: if isValidId(requestId) && isAdmin();
+      allow delete: if isValidId(requestId) && isAdminInCafe(existing().cafeId);
     }
 
     match /payroll/{payrollId} {
       // Workers ONLY read approved/paid slips (never drafts), enforced via deterministic workerReadKey
       allow get: if isValidPayrollId(payrollId) && (
-        isAdmin()
+        isAdminInCafe(existing().cafeId)
         || (
-          isActiveUser()
+          isActiveUserInCafe(existing().cafeId)
           && existing().workerUid == request.auth.uid
           && existing().status in ['approved', 'paid']
         )
       );
-      allow list: if isAdmin() || (
-        isActiveUser() && (
+      allow list: if isAdminInCafe(resource.data.cafeId) || (
+        isActiveUserInCafe(resource.data.cafeId) && (
           resource.data.workerReadKey == (request.auth.uid + '_approved')
           || resource.data.workerReadKey == (request.auth.uid + '_paid')
         )
       );
       allow create: if isValidPayrollId(payrollId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidPayrollSlip(incoming(), payrollId)
+        && exists(/databases/$(database)/documents/users/$(incoming().workerUid))
+        && get(/databases/$(database)/documents/users/$(incoming().workerUid)).data.cafeId == incoming().cafeId
         && incoming().status == 'draft'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidPayrollId(payrollId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidPayrollSlip(incoming(), payrollId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1599,21 +1926,22 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidPayrollId(payrollId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && existing().status == 'draft';
     }
 
     // --- Phase 5: Expenses, Expense Categories, Recurring Expenses & Daily Summaries ---
     match /expenseCategories/{categoryId} {
-      allow get, list: if isAdmin();
+      allow get: if isValidId(categoryId) && isAdminInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(categoryId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidExpenseCategory(incoming(), categoryId)
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(categoryId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidExpenseCategory(incoming(), categoryId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1623,21 +1951,26 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nameAr', 'nameEn', 'nameFr', 'isHidden', 'sortOrder', 'updatedAt'
         ]);
-      allow delete: if isValidId(categoryId) && isAdmin();
+      allow delete: if isValidId(categoryId) && isAdminInCafe(existing().cafeId);
     }
 
     match /expenses/{expenseId} {
-      allow get, list: if isAdmin();
+      allow get: if isValidPayrollId(expenseId) && isAdminInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidPayrollId(expenseId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidExpense(incoming(), expenseId)
+        && existsAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId))
+        && getAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId)).data.cafeId == incoming().cafeId
         && (incoming().recurringId == '' || expenseId == (incoming().recurringId + '_' + incoming().monthKey))
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidPayrollId(expenseId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidExpense(incoming(), expenseId)
+        && existsAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId))
+        && getAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId)).data.cafeId == existing().cafeId
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
         && incoming().recurringId == existing().recurringId
@@ -1651,20 +1984,25 @@ service cloud.firestore {
           'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
           'description', 'supplier', 'receiptUrl', 'editReason', 'updatedAt'
         ]);
-      allow delete: if isValidPayrollId(expenseId) && isAdmin();
+      allow delete: if isValidPayrollId(expenseId) && isAdminInCafe(existing().cafeId);
     }
 
     match /recurringExpenses/{recurringId} {
-      allow get, list: if isAdmin();
+      allow get: if isValidId(recurringId) && isAdminInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(recurringId)
-        && isAdmin()
+        && isAdminInCafe(incoming().cafeId)
         && isValidRecurringExpense(incoming(), recurringId)
+        && existsAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId))
+        && getAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId)).data.cafeId == incoming().cafeId
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(recurringId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidRecurringExpense(incoming(), recurringId)
+        && existsAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId))
+        && getAfter(/databases/$(database)/documents/expenseCategories/$(incoming().categoryId)).data.cafeId == existing().cafeId
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
         && incoming().createdBy == existing().createdBy
@@ -1675,19 +2013,19 @@ service cloud.firestore {
           'categoryNameAr', 'categoryNameEn', 'categoryNameFr',
           'supplier', 'isActive', 'updatedAt'
         ]);
-      allow delete: if isValidId(recurringId) && isAdmin();
+      allow delete: if isValidId(recurringId) && isAdminInCafe(existing().cafeId);
     }
 
     match /dailySummaries/{summaryId} {
-      allow get: if isValidId(summaryId) && isActiveUser();
-      allow list: if isAdmin();
+      allow get: if isValidId(summaryId) && isActiveUserInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(summaryId)
         && isValidDailySummary(incoming(), summaryId)
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isAdminInCafe(incoming().cafeId)
           || (
-            isActiveUser()
+            isActiveUserInCafe(incoming().cafeId)
             && incoming().lastOrderId != ''
             && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
             && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
@@ -1708,9 +2046,9 @@ service cloud.firestore {
         && incoming().monthKey == existing().monthKey
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isAdminInCafe(existing().cafeId)
           || (
-            isActiveUser()
+            isActiveUserInCafe(existing().cafeId)
             && incoming().lastOrderId != ''
             && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
             && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
@@ -1730,21 +2068,35 @@ service cloud.firestore {
     }
 
     match /auditLog/{logId} {
-      allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(logId) && isAdminInCafe(existing().cafeId);
+      allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(logId)
         && isSignedIn()
         && isValidAuditLog(incoming(), logId)
         && incoming().createdAt == request.time
         && (
-          isAdmin()
-          || (isActiveUser() && incoming().action == 'REQUEST_CANCEL')
+          (
+            incoming().action == 'CLAIM_ADMIN_INVITE'
+            && isSignedInWithVerifiedGoogle()
+            && !isNotBootstrapped()
+            && incoming().cafeId == get(/databases/$(database)/documents/system/bootstrap).data.cafeId
+            && incoming().performedByUid == request.auth.uid
+            && incoming().targetUid == request.auth.uid
+            && exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && !existsAfter(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+          )
+          || isAdminInCafe(incoming().cafeId)
+          || (isActiveUserInCafe(incoming().cafeId) && incoming().action == 'REQUEST_CANCEL')
           || (
-            isActiveUser()
+            isActiveUserInCafe(incoming().cafeId)
             && incoming().action == 'CREATE_SHIFT_CLOSING'
             && incoming().performedByUid == request.auth.uid
             && isValidCompositeId(incoming().targetUid)
             && existsAfter(/databases/$(database)/documents/shiftClosings/$(incoming().targetUid))
+            && getAfter(/databases/$(database)/documents/shiftClosings/$(incoming().targetUid)).data.cafeId == incoming().cafeId
             && getAfter(/databases/$(database)/documents/shiftClosings/$(incoming().targetUid)).data.workerUid == request.auth.uid
           )
           || (isNotBootstrapped() && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)))
@@ -1755,30 +2107,37 @@ service cloud.firestore {
     // --- Phase 6: Shift Closing & In-App Notifications ---
     match /shiftClosings/{closingId} {
       allow get: if isValidCompositeId(closingId) && (
-        isAdmin()
-        || (isActiveUser() && (
+        isAdminInCafe(existing().cafeId)
+        || (isActiveUserInCafe(existing().cafeId) && (
           existing().workerUid == request.auth.uid
           || (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId != ''
-            && existing().shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+            callerUser().shiftId != ''
+            && existing().shiftId == callerUser().shiftId
           )
         ))
       );
-      allow list: if isAdmin() || (
-        isActiveUser() && resource.data.workerUid == request.auth.uid
+      allow list: if isAdminInCafe(resource.data.cafeId) || (
+        isActiveUserInCafe(resource.data.cafeId) && resource.data.workerUid == request.auth.uid
       );
       allow create: if isValidCompositeId(closingId)
-        && isActiveUser()
+        && isActiveUserInCafe(incoming().cafeId)
         && isValidShiftClosing(incoming(), closingId)
+        && (
+          incoming().shiftId == ''
+          || (
+            exists(/databases/$(database)/documents/shifts/$(incoming().shiftId))
+            && get(/databases/$(database)/documents/shifts/$(incoming().shiftId)).data.cafeId == incoming().cafeId
+          )
+        )
         && (
           (incoming().shiftId == '' && incoming().shiftKey == ('worker_' + incoming().workerUid))
           || (incoming().shiftId != '' && incoming().shiftKey == incoming().shiftId)
         )
         && (
-          isAdmin()
+          isAdminInCafe(incoming().cafeId)
           || (
             incoming().workerUid == request.auth.uid
-            && incoming().shiftId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shiftId
+            && incoming().shiftId == callerUser().shiftId
           )
         )
         && incoming().isAdminEdited == false
@@ -1788,7 +2147,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidCompositeId(closingId)
-        && isAdmin()
+        && isAdminInCafe(existing().cafeId)
         && isValidShiftClosing(incoming(), closingId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1812,27 +2171,34 @@ service cloud.firestore {
 
     match /notifications/{notifId} {
       allow get: if isValidCompositeId(notifId) && (
-        isAdmin()
+        isAdminInCafe(existing().cafeId)
         || (
-          isActiveUser()
+          isActiveUserInCafe(existing().cafeId)
           && existing().recipientRole == 'worker'
           && existing().recipientUid == request.auth.uid
         )
       );
-      allow list: if isAdmin() || (
-        isActiveUser()
+      allow list: if isAdminInCafe(resource.data.cafeId) || (
+        isActiveUserInCafe(resource.data.cafeId)
         && resource.data.recipientRole == 'worker'
         && resource.data.recipientUid == request.auth.uid
       );
       allow create: if isValidCompositeId(notifId)
         && isValidNotification(incoming(), notifId)
+        && (
+          (
+            !(incoming().type in ['low_stock', 'negative_stock', 'forgot_checkout'])
+            && !incoming().id.matches('^notif_.*')
+          )
+          || incoming().id.matches('^notif_' + incoming().cafeId + '_.+$')
+        )
         && incoming().createdByUid == request.auth.uid
         && incoming().isRead == false
         && incoming().createdAt == request.time
         && (
-          isAdmin()
+          isAdminInCafe(incoming().cafeId)
           || (
-            isActiveUser()
+            isActiveUserInCafe(incoming().cafeId)
             && incoming().recipientRole == 'admin'
             && incoming().type in ['cancel_request', 'advance_request', 'shift_closing_diff']
           )
@@ -1841,14 +2207,14 @@ service cloud.firestore {
         && isValidNotification(incoming(), notifId)
         && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
         && (
-          isAdmin()
+          isAdminInCafe(existing().cafeId)
           || (
-            isActiveUser()
+            isActiveUserInCafe(existing().cafeId)
             && existing().recipientRole == 'worker'
             && existing().recipientUid == request.auth.uid
           )
         );
-      allow delete: if isValidCompositeId(notifId) && isAdmin();
+      allow delete: if isValidCompositeId(notifId) && isAdminInCafe(existing().cafeId);
     }
   }
 }

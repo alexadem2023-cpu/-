@@ -13,10 +13,10 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {getDownloadURL, ref, uploadBytes} from 'firebase/storage';
-import {db, handleFirestoreError, OperationType, storage} from '../config/firebase';
+import {auth, db, handleFirestoreError, OperationType, storage} from '../config/firebase';
 import {DailySummary, OrderItem, UserAccount} from '../types/models';
 import {getMonthKeyFromDateKey} from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {compressReceiptImage, MAX_RECEIPT_BYTES} from '../utils/imageCompress';
 import {roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
@@ -29,7 +29,7 @@ function toDate(value: unknown): Date | null {
 export function mapDailySummaryDoc(id: string, data: DocumentData): DailySummary {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     dateKey: String(data.dateKey || ''),
     monthKey: String(data.monthKey || ''),
     completedOrdersCount: Number(data.completedOrdersCount || 0),
@@ -55,6 +55,10 @@ export function subscribeToMonthDailySummaries(
   onData: (summaries: DailySummary[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'dailySummaries';
   const qIndexed = query(
     collection(db, path),
@@ -110,6 +114,7 @@ export async function fetchDailySummariesByRange(
   startDateKey: string,
   endDateKey: string
 ): Promise<DailySummary[]> {
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'dailySummaries';
   try {
     const qIndexed = query(
@@ -138,6 +143,7 @@ export async function fetchDailySummariesByMonth(
   cafeId: string,
   monthKey: string
 ): Promise<DailySummary[]> {
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'dailySummaries';
   try {
     const qIndexed = query(
@@ -227,7 +233,7 @@ export async function rebuildDailySummaries(
   if (adminUser.role !== 'admin') {
     throw new Error('UNAUTHORIZED');
   }
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
 
   try {
     const [ordersSnap, productsSnap] = await Promise.all([

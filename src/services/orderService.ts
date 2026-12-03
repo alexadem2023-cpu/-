@@ -20,6 +20,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  auth,
   db,
   handleFirestoreError,
   OperationType,
@@ -37,7 +38,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {getMonthKeyFromDateKey} from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {convertUnit, getTodayDateKey, roundQty, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 import {getSummaryDocRef} from './dailySummaryService';
@@ -72,7 +73,7 @@ export function mapOrderDoc(id: string, data: DocumentData): Order {
 
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     dateKey: String(data.dateKey || ''),
     orderNumber: Number(data.orderNumber || 0),
     items,
@@ -95,7 +96,7 @@ export function mapOrderDoc(id: string, data: DocumentData): Order {
 export function mapCancelRequestDoc(id: string, data: DocumentData): CancelRequest {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     orderId: String(data.orderId || ''),
     orderNumber: Number(data.orderNumber || 0),
     orderTotal: Number(data.orderTotal || 0),
@@ -119,6 +120,10 @@ export function subscribeToTodayOrders(
   onData: (orders: Order[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'orders';
   const todayKey = getTodayDateKey();
   const qIndexed = query(
@@ -178,6 +183,10 @@ export function subscribeToWorkerShiftOrdersToday(
   onData: (orders: Order[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!user.cafeId || !user.uid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'orders';
   const todayKey = getTodayDateKey();
   const filterField = user.shiftId ? 'shiftId' : 'workerUid';
@@ -185,6 +194,7 @@ export function subscribeToWorkerShiftOrdersToday(
 
   const qIndexed = query(
     collection(db, path),
+    where('cafeId', '==', user.cafeId),
     where(filterField, '==', filterValue),
     where('dateKey', '==', todayKey),
     orderBy('createdAt', 'desc'),
@@ -195,7 +205,11 @@ export function subscribeToWorkerShiftOrdersToday(
   let fallbackUsed = false;
 
   const attachFallback = () => {
-    const qFallback = query(collection(db, path), where(filterField, '==', filterValue));
+    const qFallback = query(
+      collection(db, path),
+      where('cafeId', '==', user.cafeId),
+      where(filterField, '==', filterValue)
+    );
     activeUnsub = onSnapshot(
       qFallback,
       (snapshot) => {
@@ -241,6 +255,9 @@ export async function fetchOrdersPage(params: {
   cursor?: unknown | null;
 }): Promise<PaginatedResult<Order>> {
   const {cafeId, status = 'all', dateKey = '', pageSize = 25, cursor = null} = params;
+  if (!cafeId || !auth.currentUser) {
+    return {items: [], hasMore: false, lastDoc: null};
+  }
   const path = 'orders';
 
   try {
@@ -287,6 +304,7 @@ export async function fetchOrdersForReportRange(params: {
   shiftId?: string;
 }): Promise<Order[]> {
   const {cafeId, startDateKey, endDateKey, workerUid, shiftId} = params;
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'orders';
 
   try {
@@ -329,6 +347,10 @@ export function subscribeToAllCancelRequests(
   onData: (requests: CancelRequest[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'cancelRequests';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -348,12 +370,21 @@ export function subscribeToAllCancelRequests(
 }
 
 export function subscribeToWorkerCancelRequests(
+  cafeId: string,
   workerUid: string,
   onData: (requests: CancelRequest[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId || !workerUid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'cancelRequests';
-  const q = query(collection(db, path), where('requestedByUid', '==', workerUid));
+  const q = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('requestedByUid', '==', workerUid)
+  );
 
   return onSnapshot(
     q,
@@ -404,7 +435,7 @@ async function createOfflineOrderBatch(
   cartEntries: CartEntry[],
   note: string
 ): Promise<OrderCreationResult> {
-  const cafeId = worker.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(worker.cafeId);
   const dateKey = getTodayDateKey();
   const summaryRef = getSummaryDocRef(cafeId, dateKey);
   const orderRef = doc(collection(db, 'orders'));
@@ -428,6 +459,9 @@ async function createOfflineOrderBatch(
         throw new Error(`PRODUCT_NOT_FOUND:${entry.productId}`);
       }
       const pData = snap.data();
+      if (String(pData.cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       if (pData.isActive === false) {
         throw new Error(`PRODUCT_INACTIVE:${entry.productId}`);
       }
@@ -510,6 +544,9 @@ async function createOfflineOrderBatch(
       if (!invSnap.exists()) continue;
 
       const invData = invSnap.data();
+      if (String(invData.cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       const invUnit = (invData.unit as InventoryUnit) || 'piece';
       const invName = String(invData.name || '');
       const currentQty = Number(invData.currentQty || 0);
@@ -594,7 +631,7 @@ export async function createOrderTransaction(
     return createOfflineOrderBatch(worker, cartEntries, note);
   }
 
-  const cafeId = worker.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(worker.cafeId);
   const dateKey = getTodayDateKey();
   const monthKey = getMonthKeyFromDateKey(dateKey);
   const counterId = `${cafeId}_${dateKey.replace(/-/g, '')}`;
@@ -629,6 +666,9 @@ export async function createOrderTransaction(
           throw new Error(`PRODUCT_NOT_FOUND:${entry.productId}`);
         }
         const pData = snap.data();
+        if (String(pData.cafeId || '') !== cafeId) {
+          throw new Error('CROSS_TENANT_ACCESS_DENIED');
+        }
         if (pData.isActive === false) {
           throw new Error(`PRODUCT_INACTIVE:${entry.productId}`);
         }
@@ -750,6 +790,9 @@ export async function createOrderTransaction(
         if (!invSnap.exists()) continue;
 
         const invData = invSnap.data();
+        if (String(invData.cafeId || '') !== cafeId) {
+          throw new Error('CROSS_TENANT_ACCESS_DENIED');
+        }
         const invUnit = (invData.unit as InventoryUnit) || 'piece';
         const invName = String(invData.name || '');
         const currentQty = Number(invData.currentQty || 0);
@@ -814,7 +857,10 @@ export async function requestOrderCancel(
   order: Order,
   reason: string
 ): Promise<string> {
-  const cafeId = worker.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(worker.cafeId);
+  if (order.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const reqRef = doc(collection(db, 'cancelRequests'));
   const auditRef = createAuditDocRef();
 
@@ -884,7 +930,10 @@ export async function reviewCancelRequest(
   approve: boolean,
   reviewNote: string
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (cancelReq.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const reqRef = doc(db, 'cancelRequests', cancelReq.id);
   const orderRef = doc(db, 'orders', cancelReq.orderId);
   const auditRef = createAuditDocRef();
@@ -948,6 +997,12 @@ export async function reviewCancelRequest(
 
       if (!reqSnap.exists() || !orderSnap.exists()) {
         throw new Error('ORDER_OR_REQUEST_NOT_FOUND');
+      }
+      if (
+        String(reqSnap.data().cafeId || '') !== cafeId ||
+        String(orderSnap.data().cafeId || '') !== cafeId
+      ) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
       }
       if (reqSnap.data().status !== 'pending' || orderSnap.data().status !== 'completed') {
         throw new Error('INVALID_CANCELLATION_STATE');
@@ -1118,7 +1173,10 @@ export async function directCancelOrder(
   order: Order,
   reason: string
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (order.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const orderRef = doc(db, 'orders', order.id);
   const auditRef = createAuditDocRef();
 
@@ -1126,6 +1184,9 @@ export async function directCancelOrder(
     await runTransaction(db, async (tx) => {
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists()) throw new Error('ORDER_NOT_FOUND');
+      if (String(orderSnap.data().cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       if (orderSnap.data().status !== 'completed') throw new Error('ALREADY_CANCELLED');
 
       const orderDateKey = String(orderSnap.data().dateKey || getTodayDateKey());

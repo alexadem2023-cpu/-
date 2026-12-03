@@ -16,7 +16,7 @@ import {
   Unsubscribe,
   where,
 } from 'firebase/firestore';
-import {db, handleFirestoreError, OperationType} from '../config/firebase';
+import {auth, db, handleFirestoreError, OperationType} from '../config/firebase';
 import {
   AttendanceRecord,
   CafeAttendanceSettings,
@@ -36,7 +36,7 @@ import {
   getMonthKeyFromDateKey,
   parseTimeToMinutes,
 } from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {getTodayDateKey} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 import {normalizeBssid, normalizeSsid} from './wifiProvider';
@@ -52,7 +52,7 @@ export function mapAttendanceDoc(
 ): AttendanceRecord {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     workerUid: String(data.workerUid || ''),
     workerUsername: String(data.workerUsername || ''),
     workerFullName: String(data.workerFullName || ''),
@@ -100,6 +100,10 @@ export function subscribeToAllAttendance(
   onError?: (err: Error) => void,
   monthKey: string = getCurrentMonthKey()
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'attendance';
   const qIndexed = query(
     collection(db, path),
@@ -151,14 +155,20 @@ export function subscribeToAllAttendance(
 }
 
 export function subscribeToWorkerAttendance(
+  cafeId: string,
   workerUid: string,
   onData: (records: AttendanceRecord[]) => void,
   onError?: (err: Error) => void,
   monthKey: string = getCurrentMonthKey()
 ): Unsubscribe {
+  if (!cafeId || !workerUid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'attendance';
   const qIndexed = query(
     collection(db, path),
+    where('cafeId', '==', cafeId),
     where('workerUid', '==', workerUid),
     where('monthKey', '==', monthKey),
     orderBy('checkInAt', 'desc')
@@ -168,7 +178,11 @@ export function subscribeToWorkerAttendance(
   let fallbackUsed = false;
 
   const attachFallback = () => {
-    const qFallback = query(collection(db, path), where('workerUid', '==', workerUid));
+    const qFallback = query(
+      collection(db, path),
+      where('cafeId', '==', cafeId),
+      where('workerUid', '==', workerUid)
+    );
     activeUnsub = onSnapshot(
       qFallback,
       (snapshot) => {
@@ -215,6 +229,9 @@ export async function fetchAttendancePage(params: {
   cursor?: unknown | null;
 }): Promise<PaginatedResult<AttendanceRecord>> {
   const {cafeId, dateKey = '', workerUid = 'all', shiftId = 'all', pageSize = 30, cursor = null} = params;
+  if (!cafeId || !auth.currentUser) {
+    return {items: [], hasMore: false, lastDoc: null};
+  }
   const path = 'attendance';
 
   try {
@@ -256,6 +273,7 @@ export async function fetchAttendanceByMonth(
   cafeId: string,
   monthKey: string
 ): Promise<AttendanceRecord[]> {
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'attendance';
   try {
     const qIndexed = query(
@@ -290,7 +308,7 @@ export async function checkInWorkerTransaction(params: {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('OFFLINE_NOT_ALLOWED');
   }
-  const cafeId = worker.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(worker.cafeId);
   const now = new Date();
   const dateKey = getTodayDateKey(now);
   const monthKey = getMonthKeyFromDateKey(dateKey);
@@ -403,7 +421,11 @@ export async function checkOutWorkerTransaction(params: {
       throw new Error('RECORD_NOT_FOUND');
     }
 
+    const cafeId = requireCafeId(worker.cafeId);
     const attData = attSnap.data();
+    if (String(attData.cafeId || '') !== cafeId) {
+      throw new Error('CROSS_TENANT_ACCESS_DENIED');
+    }
     if (attData.checkOutAt !== null) {
       throw new Error('ALREADY_CHECKED_OUT');
     }
@@ -468,7 +490,10 @@ export async function adminCreateManualAttendance(params: {
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (targetWorker.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const monthKey = getMonthKeyFromDateKey(input.dateKey);
   const {checkInDate, checkOutDate} = resolveManualDates(
     input.dateKey,
@@ -579,7 +604,10 @@ export async function adminUpdateManualAttendance(params: {
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (existingRecord.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const monthKey = getMonthKeyFromDateKey(input.dateKey);
   const {checkInDate, checkOutDate} = resolveManualDates(
     input.dateKey,
@@ -622,6 +650,9 @@ export async function adminUpdateManualAttendance(params: {
     ]);
     if (!attSnap.exists()) {
       throw new Error('RECORD_NOT_FOUND');
+    }
+    if (String(attSnap.data().cafeId || '') !== cafeId) {
+      throw new Error('CROSS_TENANT_ACCESS_DENIED');
     }
 
     tx.update(attendanceRef, {
@@ -679,7 +710,10 @@ export async function adminDeleteManualAttendance(params: {
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (record.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const attendanceRef = doc(db, 'attendance', record.id);
   const lockRef = doc(db, 'attendanceLocks', record.workerUid);
   const auditRef = createAuditDocRef();

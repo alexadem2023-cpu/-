@@ -1,4 +1,4 @@
-import {createUserWithEmailAndPassword} from 'firebase/auth';
+import {createUserWithEmailAndPassword, deleteUser} from 'firebase/auth';
 import {
   collection,
   doc,
@@ -23,9 +23,9 @@ import {
   UpdateWorkerInput,
   UserAccount,
 } from '../types/models';
-import {DEFAULT_CAFE_ID, isValidUsername, toInternalEmail} from '../utils/formatters';
+import {isValidUsername, requireCafeId, toInternalEmail} from '../utils/formatters';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
-import {mapUserDoc} from './authService';
+import {getCafeInfo, mapUserDoc} from './authService';
 
 const USE_CLOUD_FUNCTIONS = import.meta.env.VITE_USE_CLOUD_FUNCTIONS === 'true';
 
@@ -34,6 +34,10 @@ export function subscribeToWorkers(
   onData: (workers: UserAccount[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'users';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -63,13 +67,15 @@ export function subscribeToWorkers(
  */
 export async function createWorkerAccount(
   adminUser: UserAccount,
-  input: CreateWorkerInput
+  input: CreateWorkerInput,
+  cafeCode?: string
 ): Promise<string> {
+  const cafeId = requireCafeId(adminUser.cafeId);
   const normalizedUsername = input.username.trim().toLowerCase();
   if (!isValidUsername(normalizedUsername)) {
     throw new Error('INVALID_USERNAME_FORMAT');
   }
-  if (input.password.length < 6) {
+  if (input.password.length < 8) {
     throw new Error('WEAK_PASSWORD');
   }
 
@@ -81,66 +87,77 @@ export async function createWorkerAccount(
     const result = await fn({
       ...input,
       username: normalizedUsername,
-      cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+      cafeId,
     });
     return result.data.uid;
   }
 
-  const email = toInternalEmail(normalizedUsername);
-  const newUid = await withSecondaryAuth(async (secondaryAuth) => {
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, input.password);
-    return cred.user.uid;
-  });
-
-  const userPath = `users/${newUid}`;
-  try {
-    const batch = writeBatch(db);
-    const now = serverTimestamp();
-
-    const sanitizedRestDays = Array.from(
-      new Set(
-        (input.restDays || [])
-          .map((d) => Number(d))
-          .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
-      )
-    ).sort((a, b) => a - b);
-
-    batch.set(doc(db, 'users', newUid), {
-      uid: newUid,
-      cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
-      fullName: input.fullName.trim().slice(0, 100),
-      username: normalizedUsername,
-      role: 'worker',
-      phone: input.phone.trim().slice(0, 24),
-      monthlySalary: Number(Math.max(0, input.monthlySalary).toFixed(3)),
-      shiftId: input.shiftId.trim(),
-      restDays: sanitizedRestDays,
-      status: input.status,
-      createdBy: adminUser.uid,
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    const auditRef = createAuditDocRef();
-    batch.set(
-      auditRef,
-      buildAuditPayload({
-        id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
-        action: 'CREATE_ACCOUNT',
-        targetUid: newUid,
-        targetUsername: normalizedUsername,
-        performedByUid: adminUser.uid,
-        performedByUsername: adminUser.username,
-        details: `Created worker "${input.fullName.trim()}" (@${normalizedUsername}), salary ${Number(input.monthlySalary).toFixed(3)} TND.`,
-      })
-    );
-
-    await batch.commit();
-    return newUid;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, userPath);
+  let effectiveCafeCode = cafeCode;
+  if (effectiveCafeCode === undefined) {
+    const cafeInfo = await getCafeInfo(cafeId);
+    effectiveCafeCode = cafeInfo && !cafeInfo.isLegacyEmail ? cafeInfo.cafeCode : undefined;
   }
+
+  const email = toInternalEmail(normalizedUsername, effectiveCafeCode);
+  return withSecondaryAuth(async (secondaryAuth) => {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, input.password);
+    const newUid = cred.user.uid;
+    const userPath = `users/${newUid}`;
+
+    try {
+      const batch = writeBatch(db);
+      const now = serverTimestamp();
+
+      const sanitizedRestDays = Array.from(
+        new Set(
+          (input.restDays || [])
+            .map((d) => Number(d))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      ).sort((a, b) => a - b);
+
+      batch.set(doc(db, 'users', newUid), {
+        uid: newUid,
+        cafeId,
+        fullName: input.fullName.trim().slice(0, 100),
+        username: normalizedUsername,
+        role: 'worker',
+        phone: input.phone.trim().slice(0, 24),
+        monthlySalary: Number(Math.max(0, input.monthlySalary).toFixed(3)),
+        shiftId: input.shiftId.trim(),
+        restDays: sanitizedRestDays,
+        status: input.status,
+        createdBy: adminUser.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const auditRef = createAuditDocRef();
+      batch.set(
+        auditRef,
+        buildAuditPayload({
+          id: auditRef.id,
+          cafeId,
+          action: 'CREATE_ACCOUNT',
+          targetUid: newUid,
+          targetUsername: normalizedUsername,
+          performedByUid: adminUser.uid,
+          performedByUsername: adminUser.username,
+          details: `Created worker "${input.fullName.trim()}" (@${normalizedUsername}), salary ${Number(input.monthlySalary).toFixed(3)} TND.`,
+        })
+      );
+
+      await batch.commit();
+      return newUid;
+    } catch (error) {
+      try {
+        await deleteUser(cred.user);
+      } catch {
+        // Ignore cleanup failure
+      }
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+  });
 }
 
 export async function updateWorkerAccount(
@@ -148,6 +165,10 @@ export async function updateWorkerAccount(
   worker: UserAccount,
   input: UpdateWorkerInput
 ): Promise<void> {
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (worker.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const userPath = `users/${worker.uid}`;
   try {
     const batch = writeBatch(db);
@@ -181,7 +202,7 @@ export async function updateWorkerAccount(
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action,
         targetUid: worker.uid,
         targetUsername: worker.username,
@@ -202,6 +223,10 @@ export async function toggleWorkerStatus(
   worker: UserAccount,
   nextStatus: AccountStatus
 ): Promise<void> {
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (worker.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const userPath = `users/${worker.uid}`;
   try {
     const batch = writeBatch(db);
@@ -215,7 +240,7 @@ export async function toggleWorkerStatus(
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action: nextStatus === 'suspended' ? 'SUSPEND_ACCOUNT' : 'ACTIVATE_ACCOUNT',
         targetUid: worker.uid,
         targetUsername: worker.username,
@@ -236,7 +261,11 @@ export async function resetWorkerPassword(
   worker: UserAccount,
   newPassword: string
 ): Promise<void> {
-  if (newPassword.length < 6) {
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (worker.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
+  if (newPassword.length < 8) {
     throw new Error('WEAK_PASSWORD');
   }
 
@@ -253,7 +282,7 @@ export async function resetWorkerPassword(
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action: 'RESET_PASSWORD',
         targetUid: worker.uid,
         targetUsername: worker.username,
@@ -272,7 +301,7 @@ export async function resetWorkerPassword(
         auditRef,
         buildAuditPayload({
           id: auditRef.id,
-          cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+          cafeId,
           action: 'RESET_PASSWORD',
           targetUid: worker.uid,
           targetUsername: worker.username,
@@ -293,6 +322,10 @@ export async function deleteWorkerAccount(
   adminUser: UserAccount,
   worker: UserAccount
 ): Promise<void> {
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (worker.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   if (USE_CLOUD_FUNCTIONS) {
     const fn = httpsCallable<{uid: string}, {success: boolean}>(
       functions,
@@ -312,7 +345,7 @@ export async function deleteWorkerAccount(
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action: 'DELETE_ACCOUNT',
         targetUid: worker.uid,
         targetUsername: worker.username,

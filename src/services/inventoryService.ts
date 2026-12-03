@@ -30,7 +30,7 @@ import {
   UserAccount,
   WasteInput,
 } from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {getTodayDateKey, roundQty, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
@@ -42,7 +42,7 @@ function toDate(value: unknown): Date | null {
 export function mapInventoryDoc(id: string, data: DocumentData): InventoryItem {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     name: String(data.name || ''),
     unit: (data.unit as InventoryUnit) || 'piece',
     currentQty: Number(data.currentQty || 0),
@@ -58,7 +58,7 @@ export function mapInventoryDoc(id: string, data: DocumentData): InventoryItem {
 export function mapStockMovementDoc(id: string, data: DocumentData): StockMovement {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     itemId: String(data.itemId || ''),
     itemName: String(data.itemName || ''),
     type: (data.type as StockMovementType) || 'adjustment',
@@ -80,6 +80,10 @@ export function subscribeToInventory(
   onData: (items: InventoryItem[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'inventory';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -109,6 +113,10 @@ export function subscribeToStockMovements(
   onData: (movements: StockMovement[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'stockMovements';
   const qIndexed = query(
     collection(db, path),
@@ -164,6 +172,9 @@ export async function fetchStockMovementsPage(params: {
   cursor?: unknown | null;
 }): Promise<PaginatedResult<StockMovement>> {
   const {cafeId, pageSize = 40, cursor = null} = params;
+  if (!cafeId) {
+    return {items: [], hasMore: false, lastDoc: null};
+  }
   const path = 'stockMovements';
 
   try {
@@ -201,6 +212,7 @@ export async function fetchStockMovementsByRange(
   startDateKey: string,
   endDateKey: string
 ): Promise<StockMovement[]> {
+  if (!cafeId) return [];
   const path = 'stockMovements';
   try {
     const qIndexed = query(
@@ -229,7 +241,7 @@ export async function createInventoryItem(
   input: InventoryItemInput
 ): Promise<string> {
   const itemRef = doc(collection(db, 'inventory'));
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   try {
     const batch = writeBatch(db);
     const now = serverTimestamp();
@@ -275,7 +287,10 @@ export async function updateInventoryItem(
   item: InventoryItem,
   input: InventoryItemInput
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (item.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const path = `inventory/${item.id}`;
   try {
     const batch = writeBatch(db);
@@ -313,7 +328,10 @@ export async function deleteInventoryItem(
   adminUser: UserAccount,
   item: InventoryItem
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (item.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const path = `inventory/${item.id}`;
   try {
     const batch = writeBatch(db);
@@ -345,7 +363,10 @@ export async function recordSupply(
   item: InventoryItem,
   input: SupplyInput
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (item.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const itemRef = doc(db, 'inventory', item.id);
   const moveRef = doc(collection(db, 'stockMovements'));
   const auditRef = createAuditDocRef();
@@ -354,6 +375,9 @@ export async function recordSupply(
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(itemRef);
       if (!snap.exists()) throw new Error('ITEM_NOT_FOUND');
+      if (String(snap.data().cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       const current = Number(snap.data().currentQty || 0);
       const added = roundQty(Math.max(0.0001, input.quantity));
       const nextQty = roundQty(current + added);
@@ -411,7 +435,10 @@ export async function recordWaste(
   item: InventoryItem,
   input: WasteInput
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (item.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const itemRef = doc(db, 'inventory', item.id);
   const moveRef = doc(collection(db, 'stockMovements'));
   const auditRef = createAuditDocRef();
@@ -420,6 +447,9 @@ export async function recordWaste(
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(itemRef);
       if (!snap.exists()) throw new Error('ITEM_NOT_FOUND');
+      if (String(snap.data().cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       const current = Number(snap.data().currentQty || 0);
       const wasted = roundQty(Math.max(0.0001, input.quantity));
       const nextQty = roundQty(current - wasted);
@@ -472,7 +502,10 @@ export async function adjustInventoryQty(
   item: InventoryItem,
   input: AdjustmentInput
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (item.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const itemRef = doc(db, 'inventory', item.id);
   const moveRef = doc(collection(db, 'stockMovements'));
   const auditRef = createAuditDocRef();
@@ -481,6 +514,9 @@ export async function adjustInventoryQty(
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(itemRef);
       if (!snap.exists()) throw new Error('ITEM_NOT_FOUND');
+      if (String(snap.data().cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       const current = Number(snap.data().currentQty || 0);
       const targetQty = roundQty(input.newQty);
       const delta = roundQty(targetQty - current);

@@ -17,7 +17,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import {db, handleFirestoreError, OperationType} from '../config/firebase';
+import {auth, db, handleFirestoreError, OperationType} from '../config/firebase';
 import {
   Expense,
   ExpenseCategory,
@@ -29,7 +29,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {getMonthKeyFromDateKey} from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {DEFAULT_CAFE_ID, requireCafeId} from '../utils/formatters';
 import {roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
@@ -61,10 +61,17 @@ export const DEFAULT_EXPENSE_CATEGORIES: {
   {id: 'exp_cat_other', nameAr: 'أخرى', nameEn: 'Other', nameFr: 'Autres', sortOrder: 8},
 ];
 
+export function getDefaultExpenseCategoriesForCafe(cafeId: string) {
+  return DEFAULT_EXPENSE_CATEGORIES.map((c) => ({
+    ...c,
+    id: cafeId === DEFAULT_CAFE_ID ? c.id : `${cafeId}_${c.id}`,
+  }));
+}
+
 export function mapExpenseCategoryDoc(id: string, data: DocumentData): ExpenseCategory {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     nameAr: String(data.nameAr || ''),
     nameEn: String(data.nameEn || ''),
     nameFr: String(data.nameFr || ''),
@@ -79,7 +86,7 @@ export function mapExpenseCategoryDoc(id: string, data: DocumentData): ExpenseCa
 export function mapExpenseDoc(id: string, data: DocumentData): Expense {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     amount: Number(data.amount || 0),
     expenseDate: String(data.expenseDate || ''),
     monthKey: String(data.monthKey || ''),
@@ -102,7 +109,7 @@ export function mapExpenseDoc(id: string, data: DocumentData): Expense {
 export function mapRecurringExpenseDoc(id: string, data: DocumentData): RecurringExpense {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     title: String(data.title || ''),
     amount: Number(data.amount || 0),
     dayOfMonth: Number(data.dayOfMonth || 1),
@@ -123,6 +130,10 @@ export function subscribeToExpenseCategories(
   onData: (categories: ExpenseCategory[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'expenseCategories';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -144,12 +155,14 @@ export function subscribeToExpenseCategories(
 export async function ensureDefaultExpenseCategories(
   adminUser: UserAccount
 ): Promise<boolean> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  if (!auth.currentUser || auth.currentUser.uid !== adminUser.uid) return false;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const path = 'expenseCategories';
   try {
     const snap = await getDocs(query(collection(db, path), where('cafeId', '==', cafeId)));
     const existingIds = new Set(snap.docs.map((d) => d.id));
-    const missing = DEFAULT_EXPENSE_CATEGORIES.filter((c) => !existingIds.has(c.id));
+    const defaultsForCafe = getDefaultExpenseCategoriesForCafe(cafeId);
+    const missing = defaultsForCafe.filter((c) => !existingIds.has(c.id));
     if (missing.length === 0) return false;
 
     const batch = writeBatch(db);
@@ -179,7 +192,7 @@ export async function createExpenseCategory(
   adminUser: UserAccount,
   input: ExpenseCategoryInput
 ): Promise<string> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const catRef = doc(collection(db, 'expenseCategories'));
   const now = serverTimestamp();
 
@@ -225,7 +238,10 @@ export async function updateExpenseCategory(
   category: ExpenseCategory,
   input: ExpenseCategoryInput & {isHidden: boolean}
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (category.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const catRef = doc(db, 'expenseCategories', category.id);
   try {
     const batch = writeBatch(db);
@@ -265,6 +281,10 @@ export function subscribeToMonthExpenses(
   onData: (expenses: Expense[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'expenses';
   const qIndexed = query(
     collection(db, path),
@@ -326,6 +346,9 @@ export async function fetchExpensesPage(params: {
   cursor?: unknown | null;
 }): Promise<PaginatedResult<Expense>> {
   const {cafeId, monthKey, categoryId, pageSize = 25, cursor = null} = params;
+  if (!cafeId || !auth.currentUser) {
+    return {items: [], hasMore: false, lastDoc: null};
+  }
   const path = 'expenses';
 
   try {
@@ -375,6 +398,7 @@ export async function fetchExpensesByRange(
   startDateKey: string,
   endDateKey: string
 ): Promise<Expense[]> {
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'expenses';
   try {
     const qIndexed = query(
@@ -402,6 +426,7 @@ export async function fetchExpensesByMonth(
   cafeId: string,
   monthKey: string
 ): Promise<Expense[]> {
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'expenses';
   try {
     const qIndexed = query(
@@ -427,7 +452,10 @@ export async function createManualExpense(
   category: ExpenseCategory,
   input: ExpenseInput
 ): Promise<string> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (category.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const expRef = doc(collection(db, 'expenses'));
   const amount = roundTND(Math.max(0.001, input.amount));
   const expenseDate = input.expenseDate;
@@ -491,7 +519,10 @@ export async function updateExpense(
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (existing.cafeId !== cafeId || category.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const amount = roundTND(Math.max(0.001, input.amount));
   const expenseDate = input.expenseDate;
   const monthKey = getMonthKeyFromDateKey(expenseDate);
@@ -545,7 +576,10 @@ export async function deleteExpense(
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (existing.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const expRef = doc(db, 'expenses', existing.id);
 
   try {
@@ -580,6 +614,10 @@ export function subscribeToRecurringExpenses(
   onData: (items: RecurringExpense[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'recurringExpenses';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -603,7 +641,10 @@ export async function createRecurringExpense(
   category: ExpenseCategory,
   input: RecurringExpenseInput
 ): Promise<string> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (category.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const recRef = doc(collection(db, 'recurringExpenses'));
   const amount = roundTND(Math.max(0.001, input.amount));
   const dayOfMonth = Math.max(1, Math.min(31, Math.round(input.dayOfMonth)));
@@ -656,7 +697,10 @@ export async function updateRecurringExpense(
   category: ExpenseCategory,
   input: RecurringExpenseInput
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (existing.cafeId !== cafeId || category.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const recRef = doc(db, 'recurringExpenses', existing.id);
   const amount = roundTND(Math.max(0.001, input.amount));
   const dayOfMonth = Math.max(1, Math.min(31, Math.round(input.dayOfMonth)));
@@ -701,7 +745,10 @@ export async function deleteRecurringExpense(
   adminUser: UserAccount,
   existing: RecurringExpense
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (existing.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const recRef = doc(db, 'recurringExpenses', existing.id);
 
   try {
@@ -740,10 +787,9 @@ export async function syncMonthlyRecurringExpenses(params: {
   respectDayOfMonth?: boolean;
 }): Promise<number> {
   const {adminUser, recurringList, monthKey, respectDayOfMonth = true} = params;
-  const active = recurringList.filter((r) => r.isActive);
+  const cafeId = requireCafeId(adminUser.cafeId);
+  const active = recurringList.filter((r) => r.isActive && r.cafeId === cafeId);
   if (active.length === 0) return 0;
-
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
   const [yStr, mStr] = monthKey.split('-');
   const year = Number(yStr) || new Date().getFullYear();
   const month = Number(mStr) || 1;

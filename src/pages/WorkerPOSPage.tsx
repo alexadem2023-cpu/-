@@ -167,6 +167,20 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
 
   const handleConfirmOrder = async () => {
     if (!user || cartLines.length === 0) return;
+
+    const uniqueIngredientIds = new Set<string>();
+    for (const line of cartLines) {
+      for (const r of line.product.recipe) {
+        if (r.itemId && Number(r.quantity) > 0) {
+          uniqueIngredientIds.add(r.itemId);
+        }
+      }
+    }
+    if (cartLines.length + uniqueIngredientIds.size + 5 > 20) {
+      setErrorMsg(t.pos.orderSplitRequiredError);
+      return;
+    }
+
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -276,6 +290,16 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
               className="w-full min-h-[42px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 px-3 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-600/40"
             />
           </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2.5 flex items-start gap-2 text-xs font-semibold text-rose-800 dark:text-rose-200"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
           <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-3">
             <div className="flex items-center justify-between text-base font-bold">

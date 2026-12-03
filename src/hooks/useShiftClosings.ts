@@ -4,21 +4,20 @@ import {
   subscribeToWorkerTodayShiftClosing,
 } from '../services/shiftClosingService';
 import {ShiftClosing, UserAccount} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
 
 export function useAdminShiftClosings(cafeId: string | undefined, enabled: boolean) {
   const [closings, setClosings] = useState<ShiftClosing[]>([]);
   const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !cafeId) {
       setClosings([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     const unsub = subscribeToAllShiftClosings(
-      cafeId || DEFAULT_CAFE_ID,
+      cafeId,
       (list) => {
         setClosings(list);
         setLoading(false);
@@ -39,7 +38,7 @@ export function useWorkerTodayShiftClosing(
   const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
-    if (!enabled || !worker) {
+    if (!enabled || !worker || !worker.cafeId) {
       setTodayClosing(null);
       setLoading(false);
       return;

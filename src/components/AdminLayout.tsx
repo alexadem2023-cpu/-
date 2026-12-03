@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Banknote,
   BarChart3,
+  Building2,
   ClipboardCheck,
   Clock,
   Coffee,
@@ -47,7 +48,8 @@ export type AdminTab =
   | 'workers'
   | 'shifts'
   | 'audit'
-  | 'settings';
+  | 'settings'
+  | 'ownerCafes';
 
 interface AdminLayoutProps {
   activeTab: AdminTab;
@@ -62,6 +64,8 @@ interface AdminLayoutProps {
   children: React.ReactNode;
 }
 
+const SHOW_OWNER_PORTAL_UI = import.meta.env.VITE_ENABLE_OWNER_UI === 'true';
+
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
   activeTab,
   onSelectTab,
@@ -75,7 +79,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
 }) => {
   const {t, theme, toggleTheme} = useSettings();
-  const {user, cafe, logout} = useAuth();
+  const {user, cafe, isOwner, logout} = useAuth();
   const [moreOpen, setMoreOpen] = useState(false);
 
   const allNavItems: {
@@ -132,6 +136,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     {id: 'shifts', label: t.nav.shifts, icon: Clock},
     {id: 'audit', label: t.nav.auditLog, icon: History},
     {id: 'settings', label: t.nav.settings, icon: Settings},
+    ...(SHOW_OWNER_PORTAL_UI && isOwner
+      ? [{id: 'ownerCafes' as AdminTab, label: t.nav.ownerCafes, icon: Building2}]
+      : []),
   ];
 
   const primaryMobileTabs: {

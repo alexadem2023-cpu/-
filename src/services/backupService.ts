@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import {db, handleFirestoreError, OperationType} from '../config/firebase';
 import {UserAccount} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {getTodayDateKey} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
@@ -68,7 +68,7 @@ export async function exportCafeBackupJson(
   if (adminUser.role !== 'admin') {
     throw new Error('UNAUTHORIZED');
   }
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const dateKey = getTodayDateKey();
 
   try {

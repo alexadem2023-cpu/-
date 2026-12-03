@@ -3,12 +3,12 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {fetchAuditLogsPage} from '../services/auditService';
 import {AuditLogEntry} from '../types/models';
-import {DEFAULT_CAFE_ID, formatDateTime} from '../utils/formatters';
+import {formatDateTime} from '../utils/formatters';
 
 export const AuditLogPage: React.FC = () => {
   const {t, language} = useSettings();
   const {user} = useAuth();
-  const cafeId = user?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = user?.cafeId || '';
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -17,6 +17,12 @@ export const AuditLogPage: React.FC = () => {
   const [cursor, setCursor] = useState<unknown | null>(null);
 
   const loadFirstPage = useCallback(async () => {
+    if (!cafeId) {
+      setLogs([]);
+      setHasMore(false);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetchAuditLogsPage({
@@ -37,7 +43,7 @@ export const AuditLogPage: React.FC = () => {
   }, [loadFirstPage]);
 
   const handleLoadMore = async () => {
-    if (!hasMore || loadingMore) return;
+    if (!cafeId || !hasMore || loadingMore) return;
     setLoadingMore(true);
     try {
       const res = await fetchAuditLogsPage({

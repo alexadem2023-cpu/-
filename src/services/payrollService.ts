@@ -12,7 +12,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import {db, handleFirestoreError, OperationType} from '../config/firebase';
+import {auth, db, handleFirestoreError, OperationType} from '../config/firebase';
 import {
   AttendanceDeductionBreakdown,
   AttendanceRecord,
@@ -25,7 +25,7 @@ import {
   Shift,
   UserAccount,
 } from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {
   buildAttendanceDeductionBreakdown,
   recomputePayrollFields,
@@ -91,7 +91,7 @@ export function mapPayrollSlipDoc(id: string, data: DocumentData): PayrollSlip {
     data.status === 'paid' || data.status === 'approved' ? data.status : 'draft';
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     workerUid: String(data.workerUid || ''),
     workerUsername: String(data.workerUsername || ''),
     workerFullName: String(data.workerFullName || ''),
@@ -134,6 +134,10 @@ export function subscribeToAllPayroll(
   onError?: (err: Error) => void,
   monthKey?: string
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'payroll';
   const qPrimary = monthKey
     ? query(collection(db, path), where('cafeId', '==', cafeId), where('monthKey', '==', monthKey))
@@ -185,7 +189,7 @@ export async function fetchPaidPayrollForMonths(
   cafeId: string,
   monthKeys: string[]
 ): Promise<PayrollSlip[]> {
-  if (monthKeys.length === 0) return [];
+  if (!cafeId || monthKeys.length === 0 || !auth.currentUser) return [];
   const path = 'payroll';
   const monthSet = new Set(monthKeys);
   try {
@@ -213,6 +217,7 @@ export async function fetchPayrollByMonth(
   cafeId: string,
   monthKey: string
 ): Promise<PayrollSlip[]> {
+  if (!cafeId || !auth.currentUser) return [];
   const path = 'payroll';
   try {
     const qPrimary = query(
@@ -241,10 +246,15 @@ export async function fetchPayrollByMonth(
  * matching workerReadKey (`${uid}_approved` and `${uid}_paid`).
  */
 export function subscribeToWorkerPayroll(
+  cafeId: string,
   workerUid: string,
   onData: (slips: PayrollSlip[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId || !workerUid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'payroll';
   let approvedList: PayrollSlip[] = [];
   let paidList: PayrollSlip[] = [];
@@ -261,10 +271,12 @@ export function subscribeToWorkerPayroll(
 
   const qApproved = query(
     collection(db, path),
+    where('cafeId', '==', cafeId),
     where('workerReadKey', '==', `${workerUid}_approved`)
   );
   const qPaid = query(
     collection(db, path),
+    where('cafeId', '==', cafeId),
     where('workerReadKey', '==', `${workerUid}_paid`)
   );
 
@@ -319,11 +331,16 @@ export async function generateOrRecalculateMonthPayrolls(params: {
     shifts = [],
   } = params;
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const activeWorkers = workers.filter(
-    (w) => w.role === 'worker' && w.status === 'active'
+    (w) => w.cafeId === cafeId && w.role === 'worker' && w.status === 'active'
   );
-  const slipMap = new Map(existingSlips.map((s) => [s.id, s]));
+  const cafeAttendance = attendanceRecords.filter((a) => a.cafeId === cafeId);
+  const cafeAdvances = advances.filter((a) => a.cafeId === cafeId);
+  const cafeShifts = shifts.filter((s) => s.cafeId === cafeId);
+  const slipMap = new Map(
+    existingSlips.filter((s) => s.cafeId === cafeId).map((s) => [s.id, s])
+  );
 
   const batch = writeBatch(db);
   const now = serverTimestamp();
@@ -344,10 +361,10 @@ export async function generateOrRecalculateMonthPayrolls(params: {
 
     const attendanceBreakdown = buildAttendanceDeductionBreakdown({
       worker,
-      attendanceRecords,
+      attendanceRecords: cafeAttendance,
       monthKey,
       settings,
-      shifts,
+      shifts: cafeShifts,
       existingOverride: existing
         ? {
             overridden: existing.attendanceBreakdown.overridden,
@@ -356,7 +373,7 @@ export async function generateOrRecalculateMonthPayrolls(params: {
         : undefined,
     });
 
-    const workerAdvances = advances.filter((a) => a.workerUid === worker.uid);
+    const workerAdvances = cafeAdvances.filter((a) => a.workerUid === worker.uid);
     const computed = recomputePayrollFields({
       baseSalary,
       bonuses,
@@ -466,7 +483,10 @@ export async function updatePayrollDraft(params: {
     attendanceBreakdown,
     workerAdvances,
   } = params;
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (slip.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
 
   const cleanBonuses = bonuses.slice(0, 50).map((b) => ({
     ...b,
@@ -535,7 +555,10 @@ export async function approvePayrollSlip(
   adminUser: UserAccount,
   slip: PayrollSlip
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (slip.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   try {
     const batch = writeBatch(db);
     const now = serverTimestamp();
@@ -591,7 +614,10 @@ export async function unapprovePayrollSlip(
   adminUser: UserAccount,
   slip: PayrollSlip
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (slip.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'payroll', slip.id), {
@@ -628,7 +654,10 @@ export async function payPayrollSlip(
   adminUser: UserAccount,
   slip: PayrollSlip
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (slip.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const path = `payroll/${slip.id}`;
 
   try {
@@ -639,6 +668,9 @@ export async function payPayrollSlip(
         throw new Error('PAYROLL_NOT_FOUND');
       }
       const data = slipSnap.data();
+      if (String(data.cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       if (data.status !== 'approved') {
         throw new Error('PAYROLL_NOT_APPROVED');
       }
@@ -660,6 +692,9 @@ export async function payPayrollSlip(
       for (const {line, advRef, advSnap} of advReads) {
         if (!advSnap.exists()) continue;
         const advData = advSnap.data();
+        if (String(advData.cafeId || '') !== cafeId) {
+          throw new Error('CROSS_TENANT_ACCESS_DENIED');
+        }
         const currentRemaining = Number(advData.remainingBalance || 0);
         const rawNext = roundTND(Math.max(0, currentRemaining - line.deductedAmount));
         const nextRemaining = rawNext <= 0.001 ? 0 : rawNext;
@@ -711,7 +746,10 @@ export async function cancelPayrollPayment(
   if (reason.trim().length < 2) {
     throw new Error('REASON_REQUIRED');
   }
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (slip.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const path = `payroll/${slip.id}`;
 
   try {
@@ -722,6 +760,9 @@ export async function cancelPayrollPayment(
         throw new Error('PAYROLL_NOT_FOUND');
       }
       const data = slipSnap.data();
+      if (String(data.cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       if (data.status !== 'paid') {
         throw new Error('PAYROLL_NOT_PAID');
       }
@@ -742,6 +783,9 @@ export async function cancelPayrollPayment(
       for (const {line, advRef, advSnap} of advReads) {
         if (!advSnap.exists()) continue;
         const advData = advSnap.data();
+        if (String(advData.cafeId || '') !== cafeId) {
+          throw new Error('CROSS_TENANT_ACCESS_DENIED');
+        }
         const totalAmount = Number(advData.totalAmount || 0);
         const currentRemaining = Number(advData.remainingBalance || 0);
         const restoredRemaining = roundTND(

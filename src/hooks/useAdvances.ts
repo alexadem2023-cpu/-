@@ -6,19 +6,18 @@ import {
   subscribeToWorkerAdvances,
 } from '../services/advanceService';
 import {AdvanceRequest, CashAdvance, UserRole} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
 
 export function useAdvances(
   role: UserRole | undefined,
   uid: string | undefined,
-  cafeId: string = DEFAULT_CAFE_ID
+  cafeId: string | undefined
 ) {
   const [advances, setAdvances] = useState<CashAdvance[]>([]);
   const [advanceRequests, setAdvanceRequests] = useState<AdvanceRequest[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!role || !uid) {
+    if (!role || !uid || !cafeId) {
       setAdvances([]);
       setAdvanceRequests([]);
       setLoading(false);
@@ -47,6 +46,7 @@ export function useAdvances(
             }
           )
         : subscribeToWorkerAdvances(
+            cafeId,
             uid,
             (list) => {
               setAdvances(list);
@@ -74,6 +74,7 @@ export function useAdvances(
             }
           )
         : subscribeToWorkerAdvanceRequests(
+            cafeId,
             uid,
             (list) => {
               setAdvanceRequests(list);

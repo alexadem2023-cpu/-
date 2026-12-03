@@ -36,7 +36,6 @@ import {
   getOpenHoursElapsed,
   isForgotCheckout,
 } from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
 import {getTodayDateKey} from '../utils/units';
 
 interface AttendancePageProps {
@@ -74,7 +73,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const cafeId = user?.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = user?.cafeId || '';
   const currentMonthKey = getCurrentMonthKey();
 
   const [pagedDaily, setPagedDaily] = useState<AttendanceRecord[]>([]);
@@ -87,6 +86,12 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   const [loadingMonthSummary, setLoadingMonthSummary] = useState(false);
 
   const loadDailyFirstPage = useCallback(async () => {
+    if (!cafeId) {
+      setPagedDaily([]);
+      setHasMoreDaily(false);
+      setLoadingDaily(false);
+      return;
+    }
     setLoadingDaily(true);
     try {
       const res = await fetchAttendancePage({
@@ -100,6 +105,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       setPagedDaily(res.items);
       setHasMoreDaily(res.hasMore);
       setDailyCursor(res.lastDoc);
+    } catch {
+      setPagedDaily([]);
+      setHasMoreDaily(false);
     } finally {
       setLoadingDaily(false);
     }
@@ -112,7 +120,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   }, [subTab, loadDailyFirstPage, records.length]);
 
   const handleLoadMoreDaily = async () => {
-    if (!hasMoreDaily || loadingMoreDaily) return;
+    if (!cafeId || !hasMoreDaily || loadingMoreDaily) return;
     setLoadingMoreDaily(true);
     try {
       const res = await fetchAttendancePage({
@@ -129,18 +137,23 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       });
       setHasMoreDaily(res.hasMore);
       setDailyCursor(res.lastDoc);
+    } catch {
+      setHasMoreDaily(false);
     } finally {
       setLoadingMoreDaily(false);
     }
   };
 
   useEffect(() => {
-    if (subTab !== 'monthly' || filterMonth === currentMonthKey) return;
+    if (!cafeId || subTab !== 'monthly' || filterMonth === currentMonthKey) return;
     let cancelled = false;
     setLoadingMonthSummary(true);
     void fetchAttendanceByMonth(cafeId, filterMonth)
       .then((list) => {
         if (!cancelled) setHistoricalMonthRecords(list);
+      })
+      .catch(() => {
+        if (!cancelled) setHistoricalMonthRecords([]);
       })
       .finally(() => {
         if (!cancelled) setLoadingMonthSummary(false);

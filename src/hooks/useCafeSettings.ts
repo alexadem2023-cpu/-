@@ -4,12 +4,10 @@ import {
   subscribeToCafeSettings,
 } from '../services/cafeSettingsService';
 import {CafeAttendanceSettings} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
 
 export function useCafeSettings(cafeId?: string, enabled: boolean = true) {
-  const resolvedCafeId = cafeId || DEFAULT_CAFE_ID;
   const [cafeSettings, setCafeSettings] = useState<CafeAttendanceSettings>(() =>
-    createDefaultCafeSettings(resolvedCafeId)
+    createDefaultCafeSettings(cafeId || '')
   );
   const [loading, setLoading] = useState(true);
 

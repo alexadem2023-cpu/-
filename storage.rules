@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidCafeId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+
+    function cafeDoc(cafeId) {
+      return firestore.get(/databases/(default)/documents/cafes/$(cafeId));
+    }
+
+    function isActiveCafeAdmin(cafeId) {
+      return isSignedIn()
+        && isValidCafeId(cafeId)
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && userDoc().data.cafeId == cafeId
+        && userDoc().data.status == 'active'
+        && userDoc().data.role == 'admin'
+        && firestore.exists(/databases/(default)/documents/cafes/$(cafeId))
+        && (!('status' in cafeDoc(cafeId).data) || cafeDoc(cafeId).data.status == 'active');
+    }
+
+    match /receipts/{cafeId}/{allPaths=**} {
+      allow read: if isActiveCafeAdmin(cafeId);
+      allow write: if isActiveCafeAdmin(cafeId)
+        && request.resource != null
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}

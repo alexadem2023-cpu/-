@@ -40,12 +40,16 @@ export function useAdminAttendance(cafeId?: string, enabled: boolean = true) {
   return {records, forgotCheckoutRecords, loading};
 }
 
-export function useWorkerAttendance(workerUid?: string, enabled: boolean = true) {
+export function useWorkerAttendance(
+  cafeId?: string,
+  workerUid?: string,
+  enabled: boolean = true
+) {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!enabled || !workerUid) {
+    if (!enabled || !cafeId || !workerUid) {
       setRecords([]);
       setLoading(false);
       return;
@@ -53,6 +57,7 @@ export function useWorkerAttendance(workerUid?: string, enabled: boolean = true)
 
     setLoading(true);
     const unsub = subscribeToWorkerAttendance(
+      cafeId,
       workerUid,
       (data) => {
         setRecords(data);
@@ -64,7 +69,7 @@ export function useWorkerAttendance(workerUid?: string, enabled: boolean = true)
     );
 
     return unsub;
-  }, [workerUid, enabled]);
+  }, [cafeId, workerUid, enabled]);
 
   const openRecord = useMemo(
     () => records.find((r) => r.checkOutAt === null) || null,

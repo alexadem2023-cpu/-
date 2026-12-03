@@ -20,7 +20,7 @@ import {
   CreateAdvanceInput,
   UserAccount,
 } from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {getTodayDateKey, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 import {
@@ -36,7 +36,7 @@ function toDate(value: unknown): Date | null {
 export function mapCashAdvanceDoc(id: string, data: DocumentData): CashAdvance {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     workerUid: String(data.workerUid || ''),
     workerUsername: String(data.workerUsername || ''),
     workerFullName: String(data.workerFullName || ''),
@@ -63,7 +63,7 @@ export function mapAdvanceRequestDoc(id: string, data: DocumentData): AdvanceReq
     data.status === 'approved' || data.status === 'rejected' ? data.status : 'pending';
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     workerUid: String(data.workerUid || ''),
     workerUsername: String(data.workerUsername || ''),
     workerFullName: String(data.workerFullName || ''),
@@ -85,6 +85,10 @@ export function subscribeToAllAdvances(
   onData: (advances: CashAdvance[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'advances';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
   return onSnapshot(
@@ -103,12 +107,21 @@ export function subscribeToAllAdvances(
 }
 
 export function subscribeToWorkerAdvances(
+  cafeId: string,
   workerUid: string,
   onData: (advances: CashAdvance[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId || !workerUid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'advances';
-  const q = query(collection(db, path), where('workerUid', '==', workerUid));
+  const q = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('workerUid', '==', workerUid)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
@@ -129,6 +142,10 @@ export function subscribeToAllAdvanceRequests(
   onData: (requests: AdvanceRequest[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'advanceRequests';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
   return onSnapshot(
@@ -147,12 +164,21 @@ export function subscribeToAllAdvanceRequests(
 }
 
 export function subscribeToWorkerAdvanceRequests(
+  cafeId: string,
   workerUid: string,
   onData: (requests: AdvanceRequest[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId || !workerUid) {
+    onData([]);
+    return () => {};
+  }
   const path = 'advanceRequests';
-  const q = query(collection(db, path), where('workerUid', '==', workerUid));
+  const q = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('workerUid', '==', workerUid)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
@@ -173,7 +199,10 @@ export async function createCashAdvance(
   worker: UserAccount,
   input: CreateAdvanceInput
 ): Promise<string> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (worker.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const totalAmount = roundTND(Math.max(0.001, Math.min(1000000, Number(input.totalAmount) || 0)));
 
   let installmentsCount = 1;
@@ -246,7 +275,10 @@ export async function updateAdvanceInstallment(
   if (reason.trim().length < 2) {
     throw new Error('REASON_REQUIRED');
   }
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (advance.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const safeAmount = roundTND(
     Math.max(0.001, Math.min(1000000, Number(newInstallmentAmount) || 0))
   );
@@ -295,7 +327,10 @@ export async function deferAdvanceMonth(
     throw new Error('INVALID_MONTH');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (advance.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const nextDeferred = Array.from(new Set([...(advance.deferredMonths || []), monthKey]))
     .sort()
     .slice(0, 36);
@@ -337,7 +372,10 @@ export async function closeAdvance(
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (advance.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
 
   try {
     const batch = writeBatch(db);
@@ -375,7 +413,7 @@ export async function submitAdvanceRequest(
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = workerUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(workerUser.cafeId);
   const amount = roundTND(Math.max(0.001, Math.min(1000000, Number(input.amount) || 0)));
   const installmentsCount = Math.max(
     1,
@@ -434,7 +472,10 @@ export async function reviewAdvanceRequest(
   decision: 'approved' | 'rejected',
   reviewNote: string
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (request.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const reqPath = `advanceRequests/${request.id}`;
 
   try {
@@ -443,6 +484,9 @@ export async function reviewAdvanceRequest(
       const reqSnap = await tx.get(reqRef);
       if (!reqSnap.exists()) {
         throw new Error('REQUEST_NOT_FOUND');
+      }
+      if (String(reqSnap.data()?.cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
       }
       if (reqSnap.data()?.status !== 'pending') {
         throw new Error('REQUEST_ALREADY_REVIEWED');

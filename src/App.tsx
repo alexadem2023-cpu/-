@@ -64,9 +64,14 @@ const ReportsPage = lazy(() =>
 const ShiftClosingPage = lazy(() =>
   import('./pages/ShiftClosingPage').then((m) => ({default: m.ShiftClosingPage}))
 );
+const OwnerCafesPage = lazy(() =>
+  import('./pages/OwnerCafesPage').then((m) => ({default: m.OwnerCafesPage}))
+);
+
+const SHOW_OWNER_PORTAL_UI = import.meta.env.VITE_ENABLE_OWNER_UI === 'true';
 
 const AdminShell: React.FC = () => {
-  const {user} = useAuth();
+  const {user, isOwner} = useAuth();
   const {t} = useSettings();
   const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
@@ -330,13 +335,14 @@ const AdminShell: React.FC = () => {
           />
         )}
         {activeTab === 'audit' && <AuditLogPage />}
+        {SHOW_OWNER_PORTAL_UI && activeTab === 'ownerCafes' && isOwner && <OwnerCafesPage />}
       </Suspense>
     </AdminLayout>
   );
 };
 
 const AppRouter: React.FC = () => {
-  const {user, loading} = useAuth();
+  const {user, isOwner, loading} = useAuth();
   const {t} = useSettings();
 
   if (loading) {
@@ -344,6 +350,20 @@ const AppRouter: React.FC = () => {
       <div className="min-h-screen flex items-center justify-center bg-[#FAF9F6] dark:bg-[#12100E] text-stone-600 dark:text-stone-400 text-sm">
         {t.common.loading}
       </div>
+    );
+  }
+
+  if (SHOW_OWNER_PORTAL_UI && !user && isOwner) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#FAF9F6] dark:bg-[#12100E] text-stone-600 dark:text-stone-400 text-sm">
+            {t.common.loading}
+          </div>
+        }
+      >
+        <OwnerCafesPage standalone />
+      </Suspense>
     );
   }
 

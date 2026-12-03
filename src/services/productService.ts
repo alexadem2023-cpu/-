@@ -21,7 +21,7 @@ import {
   RecipeItem,
   UserAccount,
 } from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {calculateRecipeCost, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
@@ -33,7 +33,7 @@ function toDate(value: unknown): Date | null {
 export function mapCategoryDoc(id: string, data: DocumentData): ProductCategory {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     nameAr: String(data.nameAr || ''),
     nameEn: String(data.nameEn || ''),
     nameFr: String(data.nameFr || ''),
@@ -54,7 +54,7 @@ export function mapProductDoc(id: string, data: DocumentData): Product {
 
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     nameAr: String(data.nameAr || ''),
     nameEn: String(data.nameEn || ''),
     nameFr: String(data.nameFr || ''),
@@ -75,6 +75,10 @@ export function subscribeToCategories(
   onData: (categories: ProductCategory[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'categories';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -98,6 +102,10 @@ export function subscribeToProducts(
   onData: (products: Product[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'products';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -121,7 +129,7 @@ export async function createCategory(
   input: CategoryInput
 ): Promise<string> {
   const catRef = doc(collection(db, 'categories'));
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   try {
     const batch = writeBatch(db);
     const now = serverTimestamp();
@@ -164,7 +172,10 @@ export async function deleteCategory(
   adminUser: UserAccount,
   category: ProductCategory
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (category.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'categories', category.id));
@@ -196,7 +207,7 @@ export async function createProduct(
   inventoryMap: Map<string, InventoryItem>
 ): Promise<string> {
   const prodRef = doc(collection(db, 'products'));
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
   const computedCost = calculateRecipeCost(input.recipe, inventoryMap);
   const cleanRecipe = input.recipe.filter((r) => r.itemId && r.quantity > 0);
 
@@ -249,7 +260,10 @@ export async function updateProduct(
   input: ProductInput,
   inventoryMap: Map<string, InventoryItem>
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (product.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const computedCost = calculateRecipeCost(input.recipe, inventoryMap);
   const cleanRecipe = input.recipe.filter((r) => r.itemId && r.quantity > 0);
 
@@ -293,7 +307,10 @@ export async function deleteProduct(
   adminUser: UserAccount,
   product: Product
 ): Promise<void> {
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (product.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'products', product.id));

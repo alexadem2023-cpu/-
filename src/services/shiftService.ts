@@ -13,7 +13,7 @@ import {
 } from 'firebase/firestore';
 import {db, handleFirestoreError, OperationType} from '../config/firebase';
 import {Shift, ShiftInput, UserAccount} from '../types/models';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
 function toDate(value: unknown): Date | null {
@@ -24,7 +24,7 @@ function toDate(value: unknown): Date | null {
 export function mapShiftDoc(id: string, data: DocumentData): Shift {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     name: String(data.name || ''),
     startTime: String(data.startTime || '08:00'),
     endTime: String(data.endTime || '16:00'),
@@ -39,6 +39,10 @@ export function subscribeToShifts(
   onData: (shifts: Shift[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'shifts';
   const q = query(collection(db, path), where('cafeId', '==', cafeId));
 
@@ -73,6 +77,7 @@ export async function getShiftById(shiftId: string): Promise<Shift | null> {
 }
 
 export async function createShift(adminUser: UserAccount, input: ShiftInput): Promise<string> {
+  const cafeId = requireCafeId(adminUser.cafeId);
   const shiftRef = doc(collection(db, 'shifts'));
   const path = `shifts/${shiftRef.id}`;
   try {
@@ -81,7 +86,7 @@ export async function createShift(adminUser: UserAccount, input: ShiftInput): Pr
 
     batch.set(shiftRef, {
       id: shiftRef.id,
-      cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+      cafeId,
       name: input.name.trim().slice(0, 60),
       startTime: input.startTime,
       endTime: input.endTime,
@@ -95,7 +100,7 @@ export async function createShift(adminUser: UserAccount, input: ShiftInput): Pr
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action: 'CREATE_SHIFT',
         targetUid: shiftRef.id,
         targetUsername: input.name.trim(),
@@ -117,6 +122,10 @@ export async function updateShift(
   shift: Shift,
   input: ShiftInput
 ): Promise<void> {
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (shift.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const path = `shifts/${shift.id}`;
   try {
     const batch = writeBatch(db);
@@ -132,7 +141,7 @@ export async function updateShift(
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action: 'UPDATE_SHIFT',
         targetUid: shift.id,
         targetUsername: input.name.trim(),
@@ -149,6 +158,10 @@ export async function updateShift(
 }
 
 export async function deleteShift(adminUser: UserAccount, shift: Shift): Promise<void> {
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (shift.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const path = `shifts/${shift.id}`;
   try {
     const batch = writeBatch(db);
@@ -159,7 +172,7 @@ export async function deleteShift(adminUser: UserAccount, shift: Shift): Promise
       auditRef,
       buildAuditPayload({
         id: auditRef.id,
-        cafeId: adminUser.cafeId || DEFAULT_CAFE_ID,
+        cafeId,
         action: 'DELETE_SHIFT',
         targetUid: shift.id,
         targetUsername: shift.name,

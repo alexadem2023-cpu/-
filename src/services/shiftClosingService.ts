@@ -22,7 +22,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {getMonthKeyFromDateKey} from '../utils/attendance';
-import {DEFAULT_CAFE_ID} from '../utils/formatters';
+import {requireCafeId} from '../utils/formatters';
 import {getTodayDateKey, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 import {
@@ -56,7 +56,7 @@ export function getShiftClosingId(
 export function mapShiftClosingDoc(id: string, data: DocumentData): ShiftClosing {
   return {
     id,
-    cafeId: String(data.cafeId || DEFAULT_CAFE_ID),
+    cafeId: String(data.cafeId || ''),
     dateKey: String(data.dateKey || ''),
     monthKey: String(data.monthKey || ''),
     shiftId: String(data.shiftId || ''),
@@ -88,6 +88,7 @@ export function computeExpectedCashForShift(
   let ordersCount = 0;
 
   for (const order of orders) {
+    if (worker.cafeId && order.cafeId && order.cafeId !== worker.cafeId) continue;
     if (order.dateKey !== dateKey) continue;
     if (order.status !== 'completed') continue;
     if (worker.shiftId) {
@@ -107,6 +108,10 @@ export function subscribeToAllShiftClosings(
   onData: (closings: ShiftClosing[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!cafeId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'shiftClosings';
   const qIndexed = query(
     collection(db, path),
@@ -165,7 +170,11 @@ export function subscribeToWorkerTodayShiftClosing(
   onData: (closing: ShiftClosing | null) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  const cafeId = worker.cafeId || DEFAULT_CAFE_ID;
+  if (!worker.cafeId || !worker.uid) {
+    onData(null);
+    return () => {};
+  }
+  const cafeId = worker.cafeId;
   const shiftKey = getShiftKeyForUser(worker);
   const dateKey = getTodayDateKey();
   const closingId = getShiftClosingId(cafeId, shiftKey, dateKey);
@@ -200,7 +209,7 @@ export async function createShiftClosing(params: {
     throw new Error('OFFLINE_NOT_ALLOWED');
   }
 
-  const cafeId = worker.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(worker.cafeId);
   const dateKey = params.dateKey || getTodayDateKey();
   const monthKey = getMonthKeyFromDateKey(dateKey);
   const shiftId = worker.shiftId || '';
@@ -333,7 +342,10 @@ export async function adminUpdateShiftClosing(params: {
     throw new Error('REASON_REQUIRED');
   }
 
-  const cafeId = adminUser.cafeId || DEFAULT_CAFE_ID;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (closing.cafeId !== cafeId) {
+    throw new Error('CROSS_TENANT_ACCESS_DENIED');
+  }
   const closingRef = doc(db, 'shiftClosings', closing.id);
   const auditRef = createAuditDocRef();
   const safeActual = roundTND(
@@ -346,6 +358,9 @@ export async function adminUpdateShiftClosing(params: {
       const snap = await tx.get(closingRef);
       if (!snap.exists()) {
         throw new Error('NOT_FOUND');
+      }
+      if (String(snap.data().cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
       }
 
       const now = serverTimestamp();
