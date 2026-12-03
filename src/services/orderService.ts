@@ -756,10 +756,12 @@ export async function createOrderTransaction(
       // 5. Write or update pre-aggregated dailySummary atomically
       if (summarySnap.exists()) {
         const sData = summarySnap.data();
+        const prevSales = Number(sData.totalSales || 0);
+        const prevCost = Number(sData.totalCost || 0);
         tx.update(summaryRef, {
           completedOrdersCount: Number(sData.completedOrdersCount || 0) + 1,
-          totalSales: roundTND(Number(sData.totalSales || 0) + totalAmount),
-          totalCost: roundTND(Number(sData.totalCost || 0) + orderTotalCost),
+          totalSales: Math.max(prevSales, roundTND(prevSales + totalAmount)),
+          totalCost: Math.max(prevCost, roundTND(prevCost + orderTotalCost)),
           totalItemsSold: Number(sData.totalItemsSold || 0) + orderTotalItemsSold,
           lastOrderId: orderRef.id,
           updatedAt: now,
@@ -928,7 +930,8 @@ export async function reviewCancelRequest(
   adminUser: UserAccount,
   cancelReq: CancelRequest,
   approve: boolean,
-  reviewNote: string
+  reviewNote: string,
+  restoreStock = false
 ): Promise<void> {
   const cafeId = requireCafeId(adminUser.cafeId);
   if (cancelReq.cafeId !== cafeId) {
@@ -1037,7 +1040,7 @@ export async function reviewCancelRequest(
               : 0;
         cancelledCogs = roundTND(cancelledCogs + roundTND(unitCost * qty));
 
-        if (!pSnap.exists()) continue;
+        if (!restoreStock || !pSnap.exists()) continue;
 
         const recipe = Array.isArray(pSnap.data().recipe)
           ? (pSnap.data().recipe as RecipeItem[])
@@ -1050,10 +1053,10 @@ export async function reviewCancelRequest(
         }
       }
 
-      const uniqueItemIds = Array.from(restoreByItem.keys());
-      const invSnaps = await Promise.all(
-        uniqueItemIds.map((id) => tx.get(doc(db, 'inventory', id)))
-      );
+      const uniqueItemIds = restoreStock ? Array.from(restoreByItem.keys()) : [];
+      const invSnaps = restoreStock
+        ? await Promise.all(uniqueItemIds.map((id) => tx.get(doc(db, 'inventory', id))))
+        : [];
 
       const now = serverTimestamp();
       const dateKey = getTodayDateKey();
@@ -1086,48 +1089,50 @@ export async function reviewCancelRequest(
         });
       }
 
-      for (let i = 0; i < uniqueItemIds.length; i++) {
-        const itemId = uniqueItemIds[i];
-        const invSnap = invSnaps[i];
-        if (!invSnap.exists()) continue;
+      if (restoreStock) {
+        for (let i = 0; i < uniqueItemIds.length; i++) {
+          const itemId = uniqueItemIds[i];
+          const invSnap = invSnaps[i];
+          if (!invSnap.exists()) continue;
 
-        const invData = invSnap.data();
-        const invUnit = (invData.unit as InventoryUnit) || 'piece';
-        const invName = String(invData.name || '');
-        const currentQty = Number(invData.currentQty || 0);
+          const invData = invSnap.data();
+          const invUnit = (invData.unit as InventoryUnit) || 'piece';
+          const invName = String(invData.name || '');
+          const currentQty = Number(invData.currentQty || 0);
 
-        const itemsToReturn = restoreByItem.get(itemId) || [];
-        let totalRestore = 0;
-        for (const r of itemsToReturn) {
-          totalRestore += convertUnit(r.quantity, r.unit, invUnit);
+          const itemsToReturn = restoreByItem.get(itemId) || [];
+          let totalRestore = 0;
+          for (const r of itemsToReturn) {
+            totalRestore += convertUnit(r.quantity, r.unit, invUnit);
+          }
+          totalRestore = roundQty(totalRestore);
+          if (totalRestore <= 0) continue;
+
+          const moveRef = doc(collection(db, 'stockMovements'));
+          tx.set(moveRef, {
+            id: moveRef.id,
+            cafeId,
+            itemId,
+            itemName: invName,
+            type: 'return',
+            quantityDelta: totalRestore,
+            unit: invUnit,
+            totalCost: 0,
+            supplier: '',
+            reason: `Return Order #${cancelReq.orderNumber}: ${cancelReq.reason}`.slice(0, 300),
+            orderId: cancelReq.orderId,
+            movementDate: dateKey,
+            performedByUid: adminUser.uid,
+            performedByUsername: adminUser.username,
+            createdAt: now,
+          });
+
+          tx.update(doc(db, 'inventory', itemId), {
+            currentQty: roundQty(currentQty + totalRestore),
+            lastMovementId: moveRef.id,
+            updatedAt: now,
+          });
         }
-        totalRestore = roundQty(totalRestore);
-        if (totalRestore <= 0) continue;
-
-        const moveRef = doc(collection(db, 'stockMovements'));
-        tx.set(moveRef, {
-          id: moveRef.id,
-          cafeId,
-          itemId,
-          itemName: invName,
-          type: 'return',
-          quantityDelta: totalRestore,
-          unit: invUnit,
-          totalCost: 0,
-          supplier: '',
-          reason: `Return Order #${cancelReq.orderNumber}: ${cancelReq.reason}`,
-          orderId: cancelReq.orderId,
-          movementDate: dateKey,
-          performedByUid: adminUser.uid,
-          performedByUsername: adminUser.username,
-          createdAt: now,
-        });
-
-        tx.update(doc(db, 'inventory', itemId), {
-          currentQty: roundQty(currentQty + totalRestore),
-          lastMovementId: moveRef.id,
-          updatedAt: now,
-        });
       }
 
       tx.set(
@@ -1140,7 +1145,9 @@ export async function reviewCancelRequest(
           targetUsername: `Order #${cancelReq.orderNumber}`,
           performedByUid: adminUser.uid,
           performedByUsername: adminUser.username,
-          details: `Approved cancel request for Order #${cancelReq.orderNumber} and restored stock.`,
+          details: restoreStock
+            ? `Approved cancel request for Order #${cancelReq.orderNumber} and restored stock.`
+            : `Approved cancel request for Order #${cancelReq.orderNumber} (consumed ingredients kept deducted).`,
         })
       );
 
@@ -1171,7 +1178,8 @@ export async function reviewCancelRequest(
 export async function directCancelOrder(
   adminUser: UserAccount,
   order: Order,
-  reason: string
+  reason: string,
+  restoreStock = false
 ): Promise<void> {
   const cafeId = requireCafeId(adminUser.cafeId);
   if (order.cafeId !== cafeId) {
@@ -1218,7 +1226,7 @@ export async function directCancelOrder(
               : 0;
         cancelledCogs = roundTND(cancelledCogs + roundTND(unitCost * qty));
 
-        if (!pSnap.exists()) continue;
+        if (!restoreStock || !pSnap.exists()) continue;
 
         const recipe = Array.isArray(pSnap.data().recipe)
           ? (pSnap.data().recipe as RecipeItem[])
@@ -1231,10 +1239,10 @@ export async function directCancelOrder(
         }
       }
 
-      const uniqueItemIds = Array.from(restoreByItem.keys());
-      const invSnaps = await Promise.all(
-        uniqueItemIds.map((id) => tx.get(doc(db, 'inventory', id)))
-      );
+      const uniqueItemIds = restoreStock ? Array.from(restoreByItem.keys()) : [];
+      const invSnaps = restoreStock
+        ? await Promise.all(uniqueItemIds.map((id) => tx.get(doc(db, 'inventory', id))))
+        : [];
 
       const now = serverTimestamp();
       const dateKey = getTodayDateKey();
@@ -1260,48 +1268,50 @@ export async function directCancelOrder(
         });
       }
 
-      for (let i = 0; i < uniqueItemIds.length; i++) {
-        const itemId = uniqueItemIds[i];
-        const invSnap = invSnaps[i];
-        if (!invSnap.exists()) continue;
+      if (restoreStock) {
+        for (let i = 0; i < uniqueItemIds.length; i++) {
+          const itemId = uniqueItemIds[i];
+          const invSnap = invSnaps[i];
+          if (!invSnap.exists()) continue;
 
-        const invData = invSnap.data();
-        const invUnit = (invData.unit as InventoryUnit) || 'piece';
-        const invName = String(invData.name || '');
-        const currentQty = Number(invData.currentQty || 0);
+          const invData = invSnap.data();
+          const invUnit = (invData.unit as InventoryUnit) || 'piece';
+          const invName = String(invData.name || '');
+          const currentQty = Number(invData.currentQty || 0);
 
-        const itemsToReturn = restoreByItem.get(itemId) || [];
-        let totalRestore = 0;
-        for (const r of itemsToReturn) {
-          totalRestore += convertUnit(r.quantity, r.unit, invUnit);
+          const itemsToReturn = restoreByItem.get(itemId) || [];
+          let totalRestore = 0;
+          for (const r of itemsToReturn) {
+            totalRestore += convertUnit(r.quantity, r.unit, invUnit);
+          }
+          totalRestore = roundQty(totalRestore);
+          if (totalRestore <= 0) continue;
+
+          const moveRef = doc(collection(db, 'stockMovements'));
+          tx.set(moveRef, {
+            id: moveRef.id,
+            cafeId,
+            itemId,
+            itemName: invName,
+            type: 'return',
+            quantityDelta: totalRestore,
+            unit: invUnit,
+            totalCost: 0,
+            supplier: '',
+            reason: `Cancel Order #${order.orderNumber}: ${cleanReason}`.slice(0, 300),
+            orderId: order.id,
+            movementDate: dateKey,
+            performedByUid: adminUser.uid,
+            performedByUsername: adminUser.username,
+            createdAt: now,
+          });
+
+          tx.update(doc(db, 'inventory', itemId), {
+            currentQty: roundQty(currentQty + totalRestore),
+            lastMovementId: moveRef.id,
+            updatedAt: now,
+          });
         }
-        totalRestore = roundQty(totalRestore);
-        if (totalRestore <= 0) continue;
-
-        const moveRef = doc(collection(db, 'stockMovements'));
-        tx.set(moveRef, {
-          id: moveRef.id,
-          cafeId,
-          itemId,
-          itemName: invName,
-          type: 'return',
-          quantityDelta: totalRestore,
-          unit: invUnit,
-          totalCost: 0,
-          supplier: '',
-          reason: `Cancel Order #${order.orderNumber}: ${cleanReason}`,
-          orderId: order.id,
-          movementDate: dateKey,
-          performedByUid: adminUser.uid,
-          performedByUsername: adminUser.username,
-          createdAt: now,
-        });
-
-        tx.update(doc(db, 'inventory', itemId), {
-          currentQty: roundQty(currentQty + totalRestore),
-          lastMovementId: moveRef.id,
-          updatedAt: now,
-        });
       }
 
       tx.set(
@@ -1314,7 +1324,9 @@ export async function directCancelOrder(
           targetUsername: `Order #${order.orderNumber}`,
           performedByUid: adminUser.uid,
           performedByUsername: adminUser.username,
-          details: `Directly cancelled Order #${order.orderNumber} (${cleanReason}) and restored stock.`,
+          details: restoreStock
+            ? `Directly cancelled Order #${order.orderNumber} (${cleanReason}) and restored stock.`
+            : `Directly cancelled Order #${order.orderNumber} (${cleanReason}) — consumed ingredients kept deducted.`,
         })
       );
     });

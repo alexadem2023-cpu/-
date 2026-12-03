@@ -274,6 +274,21 @@ export interface TranslationSchema {
     wasteSuccess: string;
     adjustSuccess: string;
     deletedSuccess: string;
+    productWasteButton: string;
+    productWasteTitle: string;
+    productWasteDesc: string;
+    consumptionKindLabel: string;
+    consumptionKindWaste: string;
+    consumptionKindReturned: string;
+    consumptionKindInternal: string;
+    selectProductLabel: string;
+    productCountLabel: string;
+    noRecipeTag: string;
+    deductionPreviewLabel: string;
+    productWasteReasonPlaceholder: string;
+    recordProductWasteButton: string;
+    productNoRecipeError: string;
+    productWasteSuccess: string;
     units: {
       kg: string;
       g: string;
@@ -324,6 +339,31 @@ export interface TranslationSchema {
     deletedSuccess: string;
     categoryCreatedSuccess: string;
     categoryDeletedSuccess: string;
+    noCategoriesWarning: string;
+    consumptionRulesButton: string;
+    consumptionRulesTitle: string;
+    consumptionRulesSubtitle: string;
+    categoryRulesTab: string;
+    batchYieldTab: string;
+    entryModeLabel: string;
+    entryModeByBatch: string;
+    entryModeDirect: string;
+    switchToBatchHint: string;
+    categoryBatchHint: string;
+    categoryDirectHint: string;
+    productsInCategoryCount: string;
+    perServingShort: string;
+    removedFromCategoryHint: string;
+    clearFromCategory: string;
+    batchQtyLabel: string;
+    servingsCountLabel: string;
+    perServingComputedLabel: string;
+    selectAllProducts: string;
+    clearSelection: string;
+    applyCategoryRulesButton: string;
+    applyBatchRuleButton: string;
+    rulesNoChangesError: string;
+    rulesAppliedSuccess: string;
   };
   pos: {
     title: string;
@@ -351,6 +391,14 @@ export interface TranslationSchema {
     cancelRequestedBadge: string;
     offlineOrderBadge: string;
     offlineModePosNotice: string;
+    viewMaterialsButton: string;
+    materialsSheetTitle: string;
+    materialsEmpty: string;
+    materialsSearchPlaceholder: string;
+    materialsLowOnlyFilter: string;
+    materialsAvailableBadge: string;
+    materialsMinThresholdPrefix: string;
+    dataSyncError: string;
   };
   orders: {
     title: string;
@@ -362,7 +410,12 @@ export interface TranslationSchema {
     directCancelButton: string;
     directCancelTitle: string;
     directCancelDesc: string;
+    directCancelKeepDeductedDesc: string;
     cancelSuccess: string;
+    cancelSuccessKeepDeducted: string;
+    stockImpactLabel: string;
+    stockKeepDeductedOption: string;
+    stockRestoreOption: string;
     emptyTitle: string;
     emptyDesc: string;
     byWorkerLabel: string;
@@ -375,11 +428,13 @@ export interface TranslationSchema {
     emptyDesc: string;
     approveTitle: string;
     approveDesc: string;
+    approveKeepDeductedDesc: string;
     rejectTitle: string;
     rejectDesc: string;
     reviewNoteLabel: string;
     reviewNotePlaceholder: string;
     approvedSuccess: string;
+    approvedKeepDeductedSuccess: string;
     rejectedSuccess: string;
     requestedByLabel: string;
   };
@@ -524,6 +579,8 @@ export interface TranslationSchema {
     minutesShort: string;
     noRecordsForFilter: string;
     offlineDisabledHint: string;
+    webMockDisabledAlert: string;
+    syncPermissionError: string;
   };
   workerHome: {
     greeting: string;
@@ -539,6 +596,10 @@ export interface TranslationSchema {
     wifiDisconnected: string;
     wifiNetworkLabel: string;
     wifiPhaseHint: string;
+    materialsCardTitle: string;
+    materialsCountLabel: string;
+    materialsLowCountLabel: string;
+    viewMaterialsAction: string;
   };
   settings: {
     title: string;
@@ -1294,6 +1355,21 @@ export const ar: TranslationSchema = {
     wasteSuccess: 'تم تسجيل الهدر وتحديث الرصيد.',
     adjustSuccess: 'تم تعديل الكمية يدوياً.',
     deletedSuccess: 'تم حذف المادة الخام.',
+    productWasteButton: 'تلف / استهلاك منتج',
+    productWasteTitle: 'تسجيل تلف أو استرجاع منتج جاهز',
+    productWasteDesc: 'اختر المنتج وعدد الأكواب/الوحدات التالفة أو المسترجعة ليتم خصم موادها الخام تلقائياً من المخزون.',
+    consumptionKindLabel: 'نوع الاستهلاك',
+    consumptionKindWaste: 'تالف / مسكوب',
+    consumptionKindReturned: 'مسترجع بعد التحضير',
+    consumptionKindInternal: 'ضيافة / داخلي',
+    selectProductLabel: 'المنتج',
+    productCountLabel: 'العدد',
+    noRecipeTag: 'بدون وصفة',
+    deductionPreviewLabel: 'المواد التي سيتم خصمها من المخزون',
+    productWasteReasonPlaceholder: 'مثال: كوب مسكوب أو طلب مسترجع بعد التحضير...',
+    recordProductWasteButton: 'خصم من المخزون',
+    productNoRecipeError: 'هذا المنتج لا يحتوي على مواد خام في وصفته.',
+    productWasteSuccess: 'تم خصم مواد المنتج من المخزون وتسجيل الحركة.',
     units: {
       kg: 'كغ (kg)',
       g: 'غ (g)',
@@ -1344,6 +1420,31 @@ export const ar: TranslationSchema = {
     deletedSuccess: 'تم حذف المنتج.',
     categoryCreatedSuccess: 'تمت إضافة الفئة.',
     categoryDeletedSuccess: 'تم حذف الفئة.',
+    noCategoriesWarning: 'أضف فئة منتجات واحدة على الأقل (من زر "الفئات") قبل إنشاء منتج جديد.',
+    consumptionRulesButton: 'قواعد السكر والكميات',
+    consumptionRulesTitle: 'توزيع السكر والمواد بالدفعة أو الفئة',
+    consumptionRulesSubtitle: 'حدّد وتعديل معدل استهلاك المواد (مثال: 1 كغ بن = 80 قهوة، أو حصة السكر لكل قهوة وشاي وعصير).',
+    categoryRulesTab: 'حسب الفئة (سكر/مواد)',
+    batchYieldTab: 'بالدفعة (مثال: 1 كغ = 80)',
+    entryModeLabel: 'طريقة الحساب',
+    entryModeByBatch: 'بالعلبة / الدفعة',
+    entryModeDirect: 'مباشر للوحدة',
+    switchToBatchHint: 'حساب بالدفعة',
+    categoryBatchHint: 'حدّد الكمية (مثال: 1 قطعة/علبة سكر) مقسومة على عدد المشروبات في كل فئة (قهوة، شاي، عصير)، أو أدخل 0 للإزالة.',
+    categoryDirectHint: 'أدخل الكمية المستهلكة لكل مشروب واحد في كل فئة (قهوة، شاي، عصير)، أو أدخل 0 للإزالة.',
+    productsInCategoryCount: 'منتج',
+    perServingShort: 'وحدة',
+    removedFromCategoryHint: 'ستُزال من الفئة',
+    clearFromCategory: 'إزالة من هذه الفئة',
+    batchQtyLabel: 'كمية الدفعة',
+    servingsCountLabel: 'عدد المشروبات',
+    perServingComputedLabel: 'الاستهلاك المحسوب لكل وحدة',
+    selectAllProducts: 'تحديد الكل',
+    clearSelection: 'إلغاء التحديد',
+    applyCategoryRulesButton: 'حفظ وتطبيق على الفئات',
+    applyBatchRuleButton: 'تطبيق على المنتجات المحددة',
+    rulesNoChangesError: 'أدخل قيمة لفئة واحدة على الأقل قبل الحفظ.',
+    rulesAppliedSuccess: 'تم تحديث وصفات {count} منتج بنجاح.',
   },
   pos: {
     title: 'نقطة البيع',
@@ -1371,6 +1472,14 @@ export const ar: TranslationSchema = {
     cancelRequestedBadge: 'طلب إلغاء معلق',
     offlineOrderBadge: 'مسجل دون اتصال',
     offlineModePosNotice: 'وضع عدم الاتصال: تُحفظ الطلبات محلياً وتُزامَن تلقائياً عند عودة الإنترنت.',
+    viewMaterialsButton: 'المواد الخام',
+    materialsSheetTitle: 'المواد الخام والمخزون',
+    materialsEmpty: 'لا توجد مواد خام مضافة بعد.',
+    materialsSearchPlaceholder: 'ابحث باسم المادة الخام...',
+    materialsLowOnlyFilter: 'المنخفض فقط',
+    materialsAvailableBadge: 'متوفر',
+    materialsMinThresholdPrefix: 'الحد الأدنى:',
+    dataSyncError: 'تعذّر تحميل أو مزامنة البيانات. تحقق من الاتصال وصلاحيات الحساب.',
   },
   orders: {
     title: 'الطلبات',
@@ -1380,9 +1489,14 @@ export const ar: TranslationSchema = {
     filterCancelled: 'ملغاة',
     orderNumberPrefix: 'طلب #',
     directCancelButton: 'إلغاء مباشر',
-    directCancelTitle: 'إلغاء الطلب وإرجاع المخزون',
+    directCancelTitle: 'إلغاء الطلب',
     directCancelDesc: 'سيتم تغيير حالة الطلب إلى ملغى وإرجاع كميات الوصفة إلى المخزون.',
+    directCancelKeepDeductedDesc: 'سيتم إلغاء الطلب مالياً مع الإبقاء على خصم المواد الخام المستهلكة في التحضير.',
     cancelSuccess: 'تم إلغاء الطلب وإرجاع المخزون بنجاح.',
+    cancelSuccessKeepDeducted: 'تم إلغاء الطلب مع بقاء المواد المستهلكة مخصومة من المخزون.',
+    stockImpactLabel: 'تأثير الإلغاء على المخزون',
+    stockKeepDeductedOption: 'تم التحضير / مسترجع (الإبقاء على الخصم)',
+    stockRestoreOption: 'خطأ قبل التحضير (إرجاع للمخزون)',
     emptyTitle: 'لا توجد طلبات بعد',
     emptyDesc: 'ستظهر الطلبات النقدية فور تسجيلها من شاشة البيع.',
     byWorkerLabel: 'العامل:',
@@ -1390,16 +1504,18 @@ export const ar: TranslationSchema = {
   },
   cancellations: {
     title: 'طلبات الإلغاء',
-    subtitle: 'مراجعة طلبات العمال لإلغاء الطلبات وإعادة المخزون',
+    subtitle: 'مراجعة طلبات العمال لإلغاء الطلبات',
     emptyTitle: 'لا توجد طلبات إلغاء',
     emptyDesc: 'عند إرسال عامل لطلب إلغاء سيظهر هنا للموافقة أو الرفض.',
     approveTitle: 'الموافقة على الإلغاء',
     approveDesc: 'سيتم إلغاء الطلب وإرجاع جميع مواد الوصفة إلى المخزون في عملية واحدة.',
+    approveKeepDeductedDesc: 'سيتم إلغاء الطلب مالياً مع الإبقاء على استهلاك البن والسكر والمواد كما هو في المخزون.',
     rejectTitle: 'رفض طلب الإلغاء',
     rejectDesc: 'سيبقى الطلب مكتملاً كما هو ولن يُرجع للمخزون.',
     reviewNoteLabel: 'ملاحظة المدير (اختياري)',
     reviewNotePlaceholder: 'سبب الموافقة أو الرفض...',
     approvedSuccess: 'تمت الموافقة على الإلغاء وإرجاع المخزون.',
+    approvedKeepDeductedSuccess: 'تمت الموافقة على الإلغاء مع الإبقاء على خصم المواد المستهلكة.',
     rejectedSuccess: 'تم رفض طلب الإلغاء.',
     requestedByLabel: 'مقدّم الطلب:',
   },
@@ -1544,6 +1660,8 @@ export const ar: TranslationSchema = {
     minutesShort: 'د',
     noRecordsForFilter: 'لا توجد سجلات مطابقة للفلتر المحدد.',
     offlineDisabledHint: 'تسجيل الحضور والانصراف يتطلب اتصالاً بالإنترنت لحماية توقيت الخادم.',
+    webMockDisabledAlert: 'التحقق التلقائي من Wi-Fi في المتصفح يتطلب تفعيل "وضع المحاكاة (Mock)" من إعدادات المدير، أو استخدام تطبيق Android.',
+    syncPermissionError: 'تعذّر حفظ أو مزامنة الحضور بسبب الصلاحيات أو إعدادات الشبكة. تحقق من تفعيل الحساب وإعدادات الحضور.',
   },
   workerHome: {
     greeting: 'أهلاً بك،',
@@ -1559,6 +1677,10 @@ export const ar: TranslationSchema = {
     wifiDisconnected: 'غير متصل بشبكة المقهى',
     wifiNetworkLabel: 'الشبكة الحالية:',
     wifiPhaseHint: 'جاهز للربط التلقائي في المرحلة 3',
+    materialsCardTitle: 'المواد الخام والمخزون',
+    materialsCountLabel: 'مادة مسجلة',
+    materialsLowCountLabel: 'منخفض/نافد',
+    viewMaterialsAction: 'عرض المواد',
   },
   settings: {
     title: 'الإعدادات',

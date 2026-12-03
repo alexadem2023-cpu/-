@@ -1,7 +1,8 @@
-import {Coffee, FolderKanban, Pencil, Plus, Trash2} from 'lucide-react';
+import {Coffee, FolderKanban, Pencil, Plus, Scale, Trash2} from 'lucide-react';
 import React, {useMemo, useState} from 'react';
 import {CategoriesSheet} from '../components/CategoriesSheet';
 import {ConfirmDialog} from '../components/ConfirmDialog';
+import {ConsumptionRulesSheet} from '../components/ConsumptionRulesSheet';
 import {ProductFormSheet} from '../components/ProductFormSheet';
 import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
@@ -20,7 +21,12 @@ import {
   ProductInput,
 } from '../types/models';
 import {getLocalizedName} from '../utils/formatters';
-import {calculateRecipeCost, roundTND} from '../utils/units';
+import {
+  calculateRecipeCost,
+  formatQty,
+  inferYieldFromServing,
+  roundTND,
+} from '../utils/units';
 
 interface ProductsPageProps {
   products: Product[];
@@ -42,6 +48,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -117,7 +124,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setRulesOpen(true)}
+            className="min-h-[48px] px-4 flex items-center justify-center gap-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-200 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+          >
+            <Scale className="w-4 h-4 shrink-0" />
+            <span>{t.products.consumptionRulesButton}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setCategoriesOpen(true)}
@@ -257,7 +273,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                       {product.recipe
                         .map((r) => {
                           const mat = inventoryMap.get(r.itemId);
-                          return `${mat?.name || r.itemId}: ${r.quantity} ${r.unit}`;
+                          const qtyLabel = `${formatQty(r.quantity, r.unit)} ${r.unit}`;
+                          const inferred = mat
+                            ? inferYieldFromServing(r.quantity, r.unit, mat.unit)
+                            : null;
+                          const yieldHint = inferred
+                            ? ` (${inferred.servingsCount}/${inferred.batchQty}${inferred.batchUnit})`
+                            : '';
+                          return `${mat?.name || r.itemId}: ${qtyLabel}${yieldHint}`;
                         })
                         .join(' · ')}
                     </p>
@@ -330,6 +353,15 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         onClose={() => setCategoriesOpen(false)}
         onCreate={handleCreateCategory}
         onDelete={handleDeleteCategory}
+      />
+
+      <ConsumptionRulesSheet
+        open={rulesOpen}
+        products={products}
+        categories={categories}
+        inventoryItems={inventoryItems}
+        onClose={() => setRulesOpen(false)}
+        onApplied={(msg) => showToast(msg)}
       />
 
       <ConfirmDialog

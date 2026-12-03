@@ -22,7 +22,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {requireCafeId} from '../utils/formatters';
-import {calculateRecipeCost, roundTND} from '../utils/units';
+import {calculateRecipeCost, roundQty, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
 function toDate(value: unknown): Date | null {
@@ -335,3 +335,104 @@ export async function deleteProduct(
     handleFirestoreError(error, OperationType.DELETE, `products/${product.id}`);
   }
 }
+
+export interface ProductRecipePatch {
+  product: Product;
+  quantity: number;
+  unit: InventoryUnit;
+}
+
+/**
+ * Applies or updates (or removes if quantity <= 0) an ingredient across multiple products in safe batches.
+ */
+export async function applyIngredientRuleBatch(params: {
+  adminUser: UserAccount;
+  itemId: string;
+  patches: ProductRecipePatch[];
+  inventoryMap: Map<string, InventoryItem>;
+  summaryNote: string;
+}): Promise<number> {
+  const {adminUser, itemId, patches, inventoryMap, summaryNote} = params;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  if (!itemId || patches.length === 0) return 0;
+
+  const updates: {product: Product; nextRecipe: RecipeItem[]; nextCost: number}[] = [];
+
+  for (const patch of patches) {
+    const product = patch.product;
+    if (product.cafeId !== cafeId) {
+      throw new Error('CROSS_TENANT_ACCESS_DENIED');
+    }
+
+    const cleanQty = roundQty(Math.max(0, Number(patch.quantity) || 0));
+    const existingEntry = product.recipe.find((r) => r.itemId === itemId);
+
+    if (cleanQty <= 0 && !existingEntry) {
+      continue;
+    }
+    if (
+      existingEntry &&
+      cleanQty > 0 &&
+      Math.abs(existingEntry.quantity - cleanQty) < 0.000001 &&
+      existingEntry.unit === patch.unit
+    ) {
+      continue;
+    }
+
+    const nextRecipe = product.recipe.filter((r) => r.itemId !== itemId);
+    if (cleanQty > 0) {
+      nextRecipe.push({
+        itemId,
+        quantity: cleanQty,
+        unit: patch.unit,
+      });
+    }
+
+    const nextCost = calculateRecipeCost(nextRecipe, inventoryMap);
+    updates.push({product, nextRecipe, nextCost});
+  }
+
+  if (updates.length === 0) return 0;
+
+  // Chunk max 5 product updates per WriteBatch so Firestore rule getAfter/existsAfter limits (20/batch) are never exceeded.
+  const CHUNK_SIZE = 5;
+  try {
+    for (let start = 0; start < updates.length; start += CHUNK_SIZE) {
+      const slice = updates.slice(start, start + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      const now = serverTimestamp();
+
+      for (const item of slice) {
+        batch.update(doc(db, 'products', item.product.id), {
+          recipe: item.nextRecipe,
+          computedCost: item.nextCost,
+          updatedAt: now,
+        });
+      }
+
+      if (start === 0) {
+        const auditRef = createAuditDocRef();
+        batch.set(
+          auditRef,
+          buildAuditPayload({
+            id: auditRef.id,
+            cafeId,
+            action: 'UPDATE_PRODUCT',
+            targetUid: itemId,
+            targetUsername: `${updates.length} products`,
+            performedByUid: adminUser.uid,
+            performedByUsername: adminUser.username,
+            details: `${summaryNote} (${updates.length} product recipes updated).`,
+          })
+        );
+      }
+
+      await batch.commit();
+    }
+
+    return updates.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `products/batch_rule_${itemId}`);
+  }
+}
+

@@ -10,10 +10,12 @@ export function useCafeSettings(cafeId?: string, enabled: boolean = true) {
     createDefaultCafeSettings(cafeId || '')
   );
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
     if (!enabled || !cafeId) {
       setLoading(false);
+      setError(null);
       return;
     }
 
@@ -23,8 +25,10 @@ export function useCafeSettings(cafeId?: string, enabled: boolean = true) {
       (data) => {
         setCafeSettings(data);
         setLoading(false);
+        setError(null);
       },
-      () => {
+      (err) => {
+        setError(err);
         setLoading(false);
       }
     );
@@ -32,5 +36,5 @@ export function useCafeSettings(cafeId?: string, enabled: boolean = true) {
     return unsub;
   }, [cafeId, enabled]);
 
-  return {cafeSettings, loading};
+  return {cafeSettings, loading, error};
 }

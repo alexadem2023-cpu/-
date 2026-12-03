@@ -32,7 +32,7 @@ export function convertUnit(
 }
 
 export function roundQty(qty: number): number {
-  return Math.round(qty * 10000) / 10000;
+  return Math.round(qty * 1000000) / 1000000;
 }
 
 export function roundTND(amount: number): number {
@@ -61,6 +61,78 @@ export function getTodayDateKey(date: Date = new Date()): string {
 }
 
 export function formatQty(qty: number, unit: InventoryUnit): string {
-  const decimals = unit === 'piece' && Number.isInteger(qty) ? 0 : 3;
-  return qty.toFixed(decimals);
+  if (unit === 'piece' && Number.isInteger(qty)) {
+    return qty.toFixed(0);
+  }
+  if (Math.abs(qty * 1000 - Math.round(qty * 1000)) > 0.01) {
+    return Number(qty.toFixed(4)).toString();
+  }
+  return qty.toFixed(3);
 }
+
+/**
+ * Computes per-serving recipe entry from a batch yield (e.g. 1 kg -> 80 coffees = 12.5 g/coffee).
+ */
+export function calculateYieldPerServing(
+  batchQty: number,
+  batchUnit: InventoryUnit,
+  servingsCount: number,
+  stockUnit: InventoryUnit
+): {quantity: number; unit: InventoryUnit} {
+  const safeBatch = Math.max(0, Number(batchQty) || 0);
+  const safeServings = Math.max(0, Number(servingsCount) || 0);
+  const targetUnit = getDefaultRecipeUnit(stockUnit);
+
+  if (safeBatch <= 0 || safeServings <= 0) {
+    return {quantity: 0, unit: targetUnit};
+  }
+
+  const totalInTarget = convertUnit(safeBatch, batchUnit, targetUnit);
+  const perServingInTarget = totalInTarget / safeServings;
+
+  // Keep target unit (g/ml/piece) unless value is cleanly better in stockUnit
+  const rounded = roundQty(perServingInTarget);
+  if (rounded <= 0) {
+    return {quantity: roundQty(safeBatch / safeServings), unit: batchUnit};
+  }
+  return {quantity: rounded, unit: targetUnit};
+}
+
+/**
+ * Attempts to infer a clean batch yield (e.g. 12.5 g -> 1 kg = 80 servings, or 0.02 piece -> 1 piece = 50 servings).
+ */
+export function inferYieldFromServing(
+  quantity: number,
+  recipeUnit: InventoryUnit,
+  stockUnit: InventoryUnit
+): {batchQty: number; batchUnit: InventoryUnit; servingsCount: number} | null {
+  if (!Number.isFinite(quantity) || quantity <= 0) return null;
+
+  const inStockUnit = convertUnit(quantity, recipeUnit, stockUnit);
+  if (inStockUnit > 0 && inStockUnit <= 1) {
+    const rawServings = 1 / inStockUnit;
+    const rounded = Math.round(rawServings);
+    if (rounded >= 2 && Math.abs(rawServings - rounded) < 0.02) {
+      return {
+        batchQty: 1,
+        batchUnit: stockUnit,
+        servingsCount: rounded,
+      };
+    }
+  }
+
+  if (recipeUnit !== stockUnit && quantity > 0 && quantity <= 1) {
+    const rawServings = 1 / quantity;
+    const rounded = Math.round(rawServings);
+    if (rounded >= 2 && Math.abs(rawServings - rounded) < 0.02) {
+      return {
+        batchQty: 1,
+        batchUnit: recipeUnit,
+        servingsCount: rounded,
+      };
+    }
+  }
+
+  return null;
+}
+

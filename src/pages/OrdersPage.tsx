@@ -27,6 +27,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
   const [cursor, setCursor] = useState<unknown | null>(null);
 
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
+  const [restoreStockOnCancel, setRestoreStockOnCancel] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const loadFirstPage = useCallback(async () => {
@@ -93,8 +94,12 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
 
   const handleDirectCancel = async (reason: string) => {
     if (!adminUser || !cancelTarget) return;
-    await directCancelOrder(adminUser, cancelTarget, reason);
-    showToast(t.orders.cancelSuccess);
+    await directCancelOrder(adminUser, cancelTarget, reason, restoreStockOnCancel);
+    showToast(
+      restoreStockOnCancel
+        ? t.orders.cancelSuccess
+        : t.orders.cancelSuccessKeepDeducted
+    );
     await loadFirstPage();
   };
 
@@ -255,7 +260,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
                   <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex justify-end">
                     <button
                       type="button"
-                      onClick={() => setCancelTarget(order)}
+                      onClick={() => {
+                        setRestoreStockOnCancel(false);
+                        setCancelTarget(order);
+                      }}
                       className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors"
                     >
                       <XCircle className="w-4 h-4" />
@@ -285,12 +293,23 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       <CancelReasonSheet
         open={!!cancelTarget}
         title={t.orders.directCancelTitle}
-        description={t.orders.directCancelDesc}
+        description={
+          restoreStockOnCancel
+            ? t.orders.directCancelDesc
+            : t.orders.directCancelKeepDeductedDesc
+        }
         label={t.pos.cancelReasonLabel}
         placeholder={t.pos.cancelReasonPlaceholder}
         confirmLabel={t.orders.directCancelButton}
         required
         danger
+        stockImpact={{
+          restoreStock: restoreStockOnCancel,
+          onToggleRestore: setRestoreStockOnCancel,
+          sectionLabel: t.orders.stockImpactLabel,
+          keepDeductedLabel: t.orders.stockKeepDeductedOption,
+          restoreLabel: t.orders.stockRestoreOption,
+        }}
         onClose={() => setCancelTarget(null)}
         onConfirm={handleDirectCancel}
       />

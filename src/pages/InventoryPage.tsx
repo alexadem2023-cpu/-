@@ -2,14 +2,18 @@ import {
   AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
+  Coffee,
   Pencil,
   Plus,
+  Scale,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import React, {useCallback, useEffect, useState} from 'react';
 import {ConfirmDialog} from '../components/ConfirmDialog';
+import {ConsumptionRulesSheet} from '../components/ConsumptionRulesSheet';
 import {InventoryFormSheet} from '../components/InventoryFormSheet';
+import {ProductWasteSheet} from '../components/ProductWasteSheet';
 import {StockActionMode, StockActionSheet} from '../components/StockActionSheet';
 import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
@@ -26,6 +30,8 @@ import {
   AdjustmentInput,
   InventoryItem,
   InventoryItemInput,
+  Product,
+  ProductCategory,
   StockMovement,
   SupplyInput,
   WasteInput,
@@ -36,12 +42,16 @@ import {formatQty} from '../utils/units';
 interface InventoryPageProps {
   items: InventoryItem[];
   movements: StockMovement[];
+  products?: Product[];
+  categories?: ProductCategory[];
   loading: boolean;
 }
 
 export const InventoryPage: React.FC<InventoryPageProps> = ({
   items,
   movements,
+  products = [],
+  categories = [],
   loading,
 }) => {
   const {t, language, formatCurrency} = useSettings();
@@ -56,6 +66,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
     mode: StockActionMode;
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InventoryItem | null>(null);
+  const [productWasteOpen, setProductWasteOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [busyDelete, setBusyDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -181,17 +193,41 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setEditingItem(null);
-            setFormOpen(true);
-          }}
-          className="min-h-[48px] px-5 flex items-center justify-center gap-2 rounded-xl bg-[#3B2314] dark:bg-amber-600 text-white text-sm font-semibold hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>{t.inventory.addItem}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {products.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setRulesOpen(true)}
+                className="min-h-[48px] px-4 flex items-center justify-center gap-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-200 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+              >
+                <Scale className="w-4 h-4 shrink-0" />
+                <span>{t.products.consumptionRulesButton}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setProductWasteOpen(true)}
+                className="min-h-[48px] px-4 flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 text-sm font-semibold hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors whitespace-nowrap"
+              >
+                <Coffee className="w-4 h-4 shrink-0" />
+                <span>{t.inventory.productWasteButton}</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingItem(null);
+              setFormOpen(true);
+            }}
+            className="min-h-[48px] px-5 flex items-center justify-center gap-2 rounded-xl bg-[#3B2314] dark:bg-amber-600 text-white text-sm font-semibold hover:opacity-95 transition-opacity whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>{t.inventory.addItem}</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -465,6 +501,23 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
         onSupply={handleSupply}
         onWaste={handleWaste}
         onAdjust={handleAdjust}
+      />
+
+      <ProductWasteSheet
+        open={productWasteOpen}
+        products={products}
+        inventoryItems={items}
+        onClose={() => setProductWasteOpen(false)}
+        onRecorded={() => showToast(t.inventory.productWasteSuccess)}
+      />
+
+      <ConsumptionRulesSheet
+        open={rulesOpen}
+        products={products}
+        categories={categories}
+        inventoryItems={items}
+        onClose={() => setRulesOpen(false)}
+        onApplied={(msg) => showToast(msg)}
       />
 
       <ConfirmDialog

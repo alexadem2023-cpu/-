@@ -94,6 +94,67 @@ function isMissingIndexError(error: unknown): boolean {
   return code === 'failed-precondition' || msg.includes('index');
 }
 
+function mergeAttendanceLists(
+  monthRecords: AttendanceRecord[],
+  openRecords: AttendanceRecord[]
+): AttendanceRecord[] {
+  const byId = new Map<string, AttendanceRecord>();
+  for (const r of openRecords) {
+    byId.set(r.id, r);
+  }
+  for (const r of monthRecords) {
+    byId.set(r.id, r);
+  }
+  return sortAttendanceDesc(Array.from(byId.values()));
+}
+
+let cachedServerOffsetMs = 0;
+let cachedOffsetFetchedAt = 0;
+const OFFSET_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function getServerAlignedNow(): Promise<Date> {
+  const nowMs = Date.now();
+  if (cachedOffsetFetchedAt > 0 && nowMs - cachedOffsetFetchedAt < OFFSET_CACHE_TTL_MS) {
+    return new Date(nowMs + cachedServerOffsetMs);
+  }
+
+  try {
+    if (auth.currentUser) {
+      const tokenRes = await auth.currentUser.getIdTokenResult(true);
+      const issuedMs = Date.parse(tokenRes.issuedAtTime);
+      if (Number.isFinite(issuedMs) && issuedMs > 0) {
+        cachedServerOffsetMs = issuedMs - Date.now();
+        cachedOffsetFetchedAt = Date.now();
+        return new Date(Date.now() + cachedServerOffsetMs);
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  try {
+    if (typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol)) {
+      const resp = await fetch(window.location.origin + '/', {
+        method: 'HEAD',
+        cache: 'no-store',
+      });
+      const dateHeader = resp.headers.get('date');
+      if (dateHeader) {
+        const headerMs = Date.parse(dateHeader);
+        if (Number.isFinite(headerMs) && headerMs > 0) {
+          cachedServerOffsetMs = headerMs - Date.now();
+          cachedOffsetFetchedAt = Date.now();
+          return new Date(Date.now() + cachedServerOffsetMs);
+        }
+      }
+    }
+  } catch {
+    // Use local clock as last resort
+  }
+
+  return new Date();
+}
+
 export function subscribeToAllAttendance(
   cafeId: string,
   onData: (records: AttendanceRecord[]) => void,
@@ -105,27 +166,34 @@ export function subscribeToAllAttendance(
     return () => {};
   }
   const path = 'attendance';
-  const qIndexed = query(
-    collection(db, path),
-    where('cafeId', '==', cafeId),
-    where('monthKey', '==', monthKey),
-    orderBy('checkInAt', 'desc')
-  );
+  let monthRecords: AttendanceRecord[] = [];
+  let openRecords: AttendanceRecord[] = [];
+  let monthReady = false;
 
-  let activeUnsub: Unsubscribe = () => {};
-  let fallbackUsed = false;
+  const emit = () => {
+    if (!monthReady) return;
+    onData(mergeAttendanceLists(monthRecords, openRecords));
+  };
 
-  const attachFallback = () => {
+  let monthUnsub: Unsubscribe = () => {};
+  let openUnsub: Unsubscribe = () => {};
+  let monthFallbackUsed = false;
+  let openFallbackUsed = false;
+  let disposed = false;
+
+  const attachMonthFallback = () => {
+    if (disposed) return;
     const qFallback = query(collection(db, path), where('cafeId', '==', cafeId));
-    activeUnsub = onSnapshot(
+    monthUnsub = onSnapshot(
       qFallback,
       (snapshot) => {
-        const records = sortAttendanceDesc(
+        monthRecords = sortAttendanceDesc(
           snapshot.docs
             .map((d) => mapAttendanceDoc(d.id, d.data()))
             .filter((r) => r.monthKey === monthKey)
         );
-        onData(records);
+        monthReady = true;
+        emit();
       },
       (error) => {
         if (onError) onError(error);
@@ -134,16 +202,42 @@ export function subscribeToAllAttendance(
     );
   };
 
-  activeUnsub = onSnapshot(
-    qIndexed,
+  const attachOpenFallback = () => {
+    if (disposed) return;
+    const qFallback = query(collection(db, path), where('cafeId', '==', cafeId));
+    openUnsub = onSnapshot(
+      qFallback,
+      (snapshot) => {
+        openRecords = snapshot.docs
+          .map((d) => mapAttendanceDoc(d.id, d.data()))
+          .filter((r) => r.checkOutAt === null);
+        emit();
+      },
+      () => {
+        // Primary month listener handles surfaceable permission/network errors
+      }
+    );
+  };
+
+  const qMonthIndexed = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('monthKey', '==', monthKey),
+    orderBy('checkInAt', 'desc')
+  );
+
+  monthUnsub = onSnapshot(
+    qMonthIndexed,
     (snapshot) => {
-      onData(snapshot.docs.map((d) => mapAttendanceDoc(d.id, d.data())));
+      monthRecords = snapshot.docs.map((d) => mapAttendanceDoc(d.id, d.data()));
+      monthReady = true;
+      emit();
     },
     (error) => {
-      if (!fallbackUsed && isMissingIndexError(error)) {
-        fallbackUsed = true;
-        activeUnsub();
-        attachFallback();
+      if (!monthFallbackUsed && isMissingIndexError(error)) {
+        monthFallbackUsed = true;
+        monthUnsub();
+        attachMonthFallback();
         return;
       }
       if (onError) onError(error);
@@ -151,7 +245,32 @@ export function subscribeToAllAttendance(
     }
   );
 
-  return () => activeUnsub();
+  const qOpenIndexed = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('checkOutAt', '==', null)
+  );
+
+  openUnsub = onSnapshot(
+    qOpenIndexed,
+    (snapshot) => {
+      openRecords = snapshot.docs.map((d) => mapAttendanceDoc(d.id, d.data()));
+      emit();
+    },
+    (error) => {
+      if (!openFallbackUsed && isMissingIndexError(error)) {
+        openFallbackUsed = true;
+        openUnsub();
+        attachOpenFallback();
+      }
+    }
+  );
+
+  return () => {
+    disposed = true;
+    monthUnsub();
+    openUnsub();
+  };
 }
 
 export function subscribeToWorkerAttendance(
@@ -166,32 +285,38 @@ export function subscribeToWorkerAttendance(
     return () => {};
   }
   const path = 'attendance';
-  const qIndexed = query(
-    collection(db, path),
-    where('cafeId', '==', cafeId),
-    where('workerUid', '==', workerUid),
-    where('monthKey', '==', monthKey),
-    orderBy('checkInAt', 'desc')
-  );
+  let monthRecords: AttendanceRecord[] = [];
+  let openRecords: AttendanceRecord[] = [];
+  let monthReady = false;
 
-  let activeUnsub: Unsubscribe = () => {};
-  let fallbackUsed = false;
+  const emit = () => {
+    if (!monthReady) return;
+    onData(mergeAttendanceLists(monthRecords, openRecords));
+  };
 
-  const attachFallback = () => {
+  let monthUnsub: Unsubscribe = () => {};
+  let openUnsub: Unsubscribe = () => {};
+  let monthFallbackUsed = false;
+  let openFallbackUsed = false;
+  let disposed = false;
+
+  const attachMonthFallback = () => {
+    if (disposed) return;
     const qFallback = query(
       collection(db, path),
       where('cafeId', '==', cafeId),
       where('workerUid', '==', workerUid)
     );
-    activeUnsub = onSnapshot(
+    monthUnsub = onSnapshot(
       qFallback,
       (snapshot) => {
-        const records = sortAttendanceDesc(
+        monthRecords = sortAttendanceDesc(
           snapshot.docs
             .map((d) => mapAttendanceDoc(d.id, d.data()))
             .filter((r) => r.monthKey === monthKey || r.checkOutAt === null)
         );
-        onData(records);
+        monthReady = true;
+        emit();
       },
       (error) => {
         if (onError) onError(error);
@@ -200,16 +325,47 @@ export function subscribeToWorkerAttendance(
     );
   };
 
-  activeUnsub = onSnapshot(
-    qIndexed,
+  const attachOpenFallback = () => {
+    if (disposed) return;
+    const qFallback = query(
+      collection(db, path),
+      where('cafeId', '==', cafeId),
+      where('workerUid', '==', workerUid)
+    );
+    openUnsub = onSnapshot(
+      qFallback,
+      (snapshot) => {
+        openRecords = snapshot.docs
+          .map((d) => mapAttendanceDoc(d.id, d.data()))
+          .filter((r) => r.checkOutAt === null);
+        emit();
+      },
+      () => {
+        // Primary month listener handles surfaceable permission/network errors
+      }
+    );
+  };
+
+  const qMonthIndexed = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('workerUid', '==', workerUid),
+    where('monthKey', '==', monthKey),
+    orderBy('checkInAt', 'desc')
+  );
+
+  monthUnsub = onSnapshot(
+    qMonthIndexed,
     (snapshot) => {
-      onData(snapshot.docs.map((d) => mapAttendanceDoc(d.id, d.data())));
+      monthRecords = snapshot.docs.map((d) => mapAttendanceDoc(d.id, d.data()));
+      monthReady = true;
+      emit();
     },
     (error) => {
-      if (!fallbackUsed && isMissingIndexError(error)) {
-        fallbackUsed = true;
-        activeUnsub();
-        attachFallback();
+      if (!monthFallbackUsed && isMissingIndexError(error)) {
+        monthFallbackUsed = true;
+        monthUnsub();
+        attachMonthFallback();
         return;
       }
       if (onError) onError(error);
@@ -217,7 +373,33 @@ export function subscribeToWorkerAttendance(
     }
   );
 
-  return () => activeUnsub();
+  const qOpenIndexed = query(
+    collection(db, path),
+    where('cafeId', '==', cafeId),
+    where('workerUid', '==', workerUid),
+    where('checkOutAt', '==', null)
+  );
+
+  openUnsub = onSnapshot(
+    qOpenIndexed,
+    (snapshot) => {
+      openRecords = snapshot.docs.map((d) => mapAttendanceDoc(d.id, d.data()));
+      emit();
+    },
+    (error) => {
+      if (!openFallbackUsed && isMissingIndexError(error)) {
+        openFallbackUsed = true;
+        openUnsub();
+        attachOpenFallback();
+      }
+    }
+  );
+
+  return () => {
+    disposed = true;
+    monthUnsub();
+    openUnsub();
+  };
 }
 
 export async function fetchAttendancePage(params: {
@@ -309,7 +491,7 @@ export async function checkInWorkerTransaction(params: {
     throw new Error('OFFLINE_NOT_ALLOWED');
   }
   const cafeId = requireCafeId(worker.cafeId);
-  const now = new Date();
+  const now = await getServerAlignedNow();
   const dateKey = getTodayDateKey(now);
   const monthKey = getMonthKeyFromDateKey(dateKey);
 
@@ -407,7 +589,7 @@ export async function checkOutWorkerTransaction(params: {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('OFFLINE_NOT_ALLOWED');
   }
-  const now = new Date();
+  const now = await getServerAlignedNow();
   const attendanceRef = doc(db, 'attendance', openRecord.id);
   const lockRef = doc(db, 'attendanceLocks', worker.uid);
 

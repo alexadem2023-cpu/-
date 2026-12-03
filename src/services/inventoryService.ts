@@ -24,6 +24,7 @@ import {
   InventoryItemInput,
   InventoryUnit,
   PaginatedResult,
+  Product,
   StockMovement,
   StockMovementType,
   SupplyInput,
@@ -31,7 +32,7 @@ import {
   WasteInput,
 } from '../types/models';
 import {requireCafeId} from '../utils/formatters';
-import {getTodayDateKey, roundQty, roundTND} from '../utils/units';
+import {convertUnit, getTodayDateKey, roundQty, roundTND} from '../utils/units';
 import {buildAuditPayload, createAuditDocRef} from './auditService';
 
 function toDate(value: unknown): Date | null {
@@ -564,3 +565,148 @@ export async function adjustInventoryQty(
     handleFirestoreError(error, OperationType.WRITE, `inventory/${item.id}`);
   }
 }
+
+export type ProductConsumptionKind = 'waste' | 'returned' | 'internal';
+
+export interface ProductConsumptionLine {
+  product: Product;
+  quantity: number;
+}
+
+/**
+ * Deducts all recipe raw materials for wasted, returned-after-prep, or internally consumed drinks/products.
+ */
+export async function recordProductConsumptionWaste(params: {
+  adminUser: UserAccount;
+  lines: ProductConsumptionLine[];
+  kind: ProductConsumptionKind;
+  reason: string;
+}): Promise<void> {
+  const {adminUser, lines, kind, reason} = params;
+  const cafeId = requireCafeId(adminUser.cafeId);
+  const activeLines = lines.filter((l) => Number(l.quantity) > 0);
+  if (activeLines.length === 0) {
+    throw new Error('NO_PRODUCTS_SELECTED');
+  }
+
+  for (const l of activeLines) {
+    if (l.product.cafeId !== cafeId) {
+      throw new Error('CROSS_TENANT_ACCESS_DENIED');
+    }
+  }
+
+  const requiredByItem = new Map<string, {quantity: number; unit: InventoryUnit}[]>();
+  const productSummaryParts: string[] = [];
+
+  for (const line of activeLines) {
+    const qty = Math.max(0, Number(line.quantity) || 0);
+    if (qty <= 0) continue;
+    productSummaryParts.push(`${qty}× ${line.product.nameAr}`);
+    for (const r of line.product.recipe || []) {
+      if (!r.itemId || Number(r.quantity) <= 0) continue;
+      const existing = requiredByItem.get(r.itemId) || [];
+      existing.push({quantity: Number(r.quantity) * qty, unit: r.unit});
+      requiredByItem.set(r.itemId, existing);
+    }
+  }
+
+  const uniqueItemIds = Array.from(requiredByItem.keys());
+  if (uniqueItemIds.length === 0) {
+    throw new Error('NO_RECIPE_INGREDIENTS');
+  }
+
+  const kindPrefix =
+    kind === 'returned'
+      ? 'Returned/Remade'
+      : kind === 'internal'
+        ? 'Internal Use'
+        : 'Damaged/Waste';
+  const cleanReason = reason.trim();
+  const fullReason = `${kindPrefix} (${productSummaryParts.join(', ')})${
+    cleanReason ? `: ${cleanReason}` : ''
+  }`.slice(0, 300);
+
+  const auditRef = createAuditDocRef();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const invSnaps = await Promise.all(
+        uniqueItemIds.map((id) => tx.get(doc(db, 'inventory', id)))
+      );
+
+      const now = serverTimestamp();
+      const dateKey = getTodayDateKey();
+      const deductedLabels: string[] = [];
+
+      for (let i = 0; i < uniqueItemIds.length; i++) {
+        const itemId = uniqueItemIds[i];
+        const snap = invSnaps[i];
+        if (!snap.exists()) continue;
+        const data = snap.data();
+        if (String(data.cafeId || '') !== cafeId) {
+          throw new Error('CROSS_TENANT_ACCESS_DENIED');
+        }
+
+        const invUnit = (data.unit as InventoryUnit) || 'piece';
+        const invName = String(data.name || '');
+        const current = Number(data.currentQty || 0);
+
+        const entries = requiredByItem.get(itemId) || [];
+        let totalDeduct = 0;
+        for (const e of entries) {
+          totalDeduct += convertUnit(e.quantity, e.unit, invUnit);
+        }
+        totalDeduct = roundQty(totalDeduct);
+        if (totalDeduct <= 0) continue;
+
+        const moveRef = doc(collection(db, 'stockMovements'));
+        tx.set(moveRef, {
+          id: moveRef.id,
+          cafeId,
+          itemId,
+          itemName: invName,
+          type: 'waste',
+          quantityDelta: -totalDeduct,
+          unit: invUnit,
+          totalCost: 0,
+          supplier: '',
+          reason: fullReason,
+          orderId: '',
+          movementDate: dateKey,
+          performedByUid: adminUser.uid,
+          performedByUsername: adminUser.username,
+          createdAt: now,
+        });
+
+        tx.update(doc(db, 'inventory', itemId), {
+          currentQty: roundQty(current - totalDeduct),
+          lastMovementId: moveRef.id,
+          updatedAt: now,
+        });
+
+        deductedLabels.push(`${invName} -${totalDeduct} ${invUnit}`);
+      }
+
+      if (deductedLabels.length === 0) {
+        throw new Error('NO_RECIPE_INGREDIENTS');
+      }
+
+      tx.set(
+        auditRef,
+        buildAuditPayload({
+          id: auditRef.id,
+          cafeId,
+          action: 'STOCK_WASTE',
+          targetUid: activeLines[0].product.id,
+          targetUsername: productSummaryParts.join(', ').slice(0, 80),
+          performedByUid: adminUser.uid,
+          performedByUsername: adminUser.username,
+          details: `${fullReason} -> [${deductedLabels.join(', ')}]`,
+        })
+      );
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'inventory/product_consumption');
+  }
+}
+

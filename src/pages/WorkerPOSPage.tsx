@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Coffee,
   Minus,
+  Package,
   Plus,
   ShoppingBag,
   Trash2,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import React, {useEffect, useMemo, useState} from 'react';
 import {BottomSheet} from '../components/BottomSheet';
+import {WorkerInventorySheet} from '../components/WorkerInventorySheet';
 import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
@@ -24,6 +26,7 @@ interface WorkerPOSPageProps {
   categories: ProductCategory[];
   inventoryItems: InventoryItem[];
   loading: boolean;
+  error?: Error | null;
 }
 
 export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
@@ -31,6 +34,7 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
   categories,
   inventoryItems,
   loading,
+  error,
 }) => {
   const {t, language, formatCurrency} = useSettings();
   const {user} = useAuth();
@@ -40,10 +44,25 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
   const [cart, setCart] = useState<Map<string, number>>(new Map());
   const [note, setNote] = useState('');
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
+  const [materialsSheetOpen, setMaterialsSheetOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastOrderResult, setLastOrderResult] = useState<OrderCreationResult | null>(
     null
+  );
+
+  useEffect(() => {
+    if (
+      selectedCategoryId !== 'all' &&
+      !categories.some((c) => c.id === selectedCategoryId)
+    ) {
+      setSelectedCategoryId('all');
+    }
+  }, [categories, selectedCategoryId]);
+
+  const lowMaterialsCount = useMemo(
+    () => inventoryItems.filter((i) => i.currentQty <= i.minThreshold).length,
+    [inventoryItems]
   );
 
   const activeProducts = useMemo(
@@ -176,7 +195,7 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
         }
       }
     }
-    if (cartLines.length + uniqueIngredientIds.size + 5 > 20) {
+    if (cartLines.length + uniqueIngredientIds.size + 6 > 20) {
       setErrorMsg(t.pos.orderSplitRequiredError);
       return;
     }
@@ -336,14 +355,43 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold text-stone-900 dark:text-stone-100">
           {t.pos.title}
         </h1>
-        <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
-          {t.paymentCashOnly}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMaterialsSheetOpen(true)}
+            className="min-h-[38px] px-3 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 inline-flex items-center gap-1.5"
+          >
+            <Package className="w-4 h-4 text-amber-700 dark:text-amber-500 shrink-0" />
+            <span>{t.pos.viewMaterialsButton}</span>
+            <span className="px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-[11px] font-mono-tabular">
+              {inventoryItems.length}
+            </span>
+            {lowMaterialsCount > 0 && (
+              <span
+                className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
+            {t.paymentCashOnly}
+          </span>
+        </div>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 flex items-start gap-2.5 text-xs font-semibold text-rose-800 dark:text-rose-200"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{t.pos.dataSyncError}</span>
+        </div>
+      )}
 
       {!isOnline && (
         <div
@@ -555,6 +603,14 @@ export const WorkerPOSPage: React.FC<WorkerPOSPageProps> = ({
       >
         {renderCartBody()}
       </BottomSheet>
+
+      {/* Read-only Raw Materials & Stock Sheet */}
+      <WorkerInventorySheet
+        open={materialsSheetOpen}
+        items={inventoryItems}
+        error={error}
+        onClose={() => setMaterialsSheetOpen(false)}
+      />
     </div>
   );
 };

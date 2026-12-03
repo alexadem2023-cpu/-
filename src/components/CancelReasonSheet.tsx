@@ -11,6 +11,13 @@ interface CancelReasonSheetProps {
   confirmLabel: string;
   required?: boolean;
   danger?: boolean;
+  stockImpact?: {
+    restoreStock: boolean;
+    onToggleRestore: (restore: boolean) => void;
+    sectionLabel: string;
+    keepDeductedLabel: string;
+    restoreLabel: string;
+  };
   onClose: () => void;
   onConfirm: (text: string) => Promise<void>;
 }
@@ -24,6 +31,7 @@ export const CancelReasonSheet: React.FC<CancelReasonSheetProps> = ({
   confirmLabel,
   required = true,
   danger = true,
+  stockImpact,
   onClose,
   onConfirm,
 }) => {
@@ -72,6 +80,38 @@ export const CancelReasonSheet: React.FC<CancelReasonSheetProps> = ({
             className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
           >
             {error}
+          </div>
+        )}
+
+        {stockImpact && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
+              {stockImpact.sectionLabel}
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => stockImpact.onToggleRestore(false)}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold text-start transition-colors ${
+                  !stockImpact.restoreStock
+                    ? 'border-[#3B2314] dark:border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 text-stone-900 dark:text-stone-100'
+                    : 'border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-400'
+                }`}
+              >
+                {stockImpact.keepDeductedLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => stockImpact.onToggleRestore(true)}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold text-start transition-colors ${
+                  stockImpact.restoreStock
+                    ? 'border-[#3B2314] dark:border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 text-stone-900 dark:text-stone-100'
+                    : 'border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-400'
+                }`}
+              >
+                {stockImpact.restoreLabel}
+              </button>
+            </div>
           </div>
         )}
 

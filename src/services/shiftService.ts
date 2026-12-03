@@ -76,6 +76,35 @@ export async function getShiftById(shiftId: string): Promise<Shift | null> {
   }
 }
 
+export function subscribeToShiftById(
+  shiftId: string,
+  onData: (shift: Shift | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (!shiftId) {
+    onData(null);
+    return () => {};
+  }
+  const path = `shifts/${shiftId}`;
+  return onSnapshot(
+    doc(db, 'shifts', shiftId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapShiftDoc(snap.id, snap.data()));
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.GET, path);
+      }
+    }
+  );
+}
+
 export async function createShift(adminUser: UserAccount, input: ShiftInput): Promise<string> {
   const cafeId = requireCafeId(adminUser.cafeId);
   const shiftRef = doc(collection(db, 'shifts'));

@@ -24,6 +24,7 @@ export const CancelRequestsPage: React.FC<CancelRequestsPageProps> = ({
     req: CancelRequest;
     approve: boolean;
   } | null>(null);
+  const [restoreStockOnApprove, setRestoreStockOnApprove] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -44,11 +45,14 @@ export const CancelRequestsPage: React.FC<CancelRequestsPageProps> = ({
       adminUser,
       reviewAction.req,
       reviewAction.approve,
-      reviewNote
+      reviewNote,
+      reviewAction.approve ? restoreStockOnApprove : false
     );
     showToast(
       reviewAction.approve
-        ? t.cancellations.approvedSuccess
+        ? restoreStockOnApprove
+          ? t.cancellations.approvedSuccess
+          : t.cancellations.approvedKeepDeductedSuccess
         : t.cancellations.rejectedSuccess
     );
   };
@@ -167,7 +171,10 @@ export const CancelRequestsPage: React.FC<CancelRequestsPageProps> = ({
                 <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex flex-col sm:flex-row gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setReviewAction({req, approve: true})}
+                    onClick={() => {
+                      setRestoreStockOnApprove(false);
+                      setReviewAction({req, approve: true});
+                    }}
                     className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 dark:bg-emerald-600 text-white text-xs font-semibold hover:opacity-95 transition-opacity"
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -197,7 +204,9 @@ export const CancelRequestsPage: React.FC<CancelRequestsPageProps> = ({
         }
         description={
           reviewAction?.approve
-            ? t.cancellations.approveDesc
+            ? restoreStockOnApprove
+              ? t.cancellations.approveDesc
+              : t.cancellations.approveKeepDeductedDesc
             : t.cancellations.rejectDesc
         }
         label={t.cancellations.reviewNoteLabel}
@@ -207,6 +216,17 @@ export const CancelRequestsPage: React.FC<CancelRequestsPageProps> = ({
         }
         required={false}
         danger={!reviewAction?.approve}
+        stockImpact={
+          reviewAction?.approve
+            ? {
+                restoreStock: restoreStockOnApprove,
+                onToggleRestore: setRestoreStockOnApprove,
+                sectionLabel: t.orders.stockImpactLabel,
+                keepDeductedLabel: t.orders.stockKeepDeductedOption,
+                restoreLabel: t.orders.stockRestoreOption,
+              }
+            : undefined
+        }
         onClose={() => setReviewAction(null)}
         onConfirm={handleReviewConfirm}
       />

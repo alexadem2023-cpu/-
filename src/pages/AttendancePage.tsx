@@ -44,6 +44,7 @@ interface AttendancePageProps {
   shifts: Shift[];
   cafeSettings: CafeAttendanceSettings;
   loading: boolean;
+  error?: Error | null;
 }
 
 type SubTab = 'daily' | 'monthly';
@@ -54,6 +55,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   shifts,
   cafeSettings,
   loading,
+  error,
 }) => {
   const {t} = useSettings();
   const {user} = useAuth();
@@ -75,15 +77,21 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
 
   const cafeId = user?.cafeId || '';
   const currentMonthKey = getCurrentMonthKey();
+  const isLiveMonthFilter = Boolean(
+    filterDate && filterDate.startsWith(currentMonthKey)
+  );
+
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [pagedDaily, setPagedDaily] = useState<AttendanceRecord[]>([]);
-  const [loadingDaily, setLoadingDaily] = useState(true);
+  const [loadingDaily, setLoadingDaily] = useState(false);
   const [loadingMoreDaily, setLoadingMoreDaily] = useState(false);
   const [hasMoreDaily, setHasMoreDaily] = useState(false);
   const [dailyCursor, setDailyCursor] = useState<unknown | null>(null);
-
-  const [historicalMonthRecords, setHistoricalMonthRecords] = useState<AttendanceRecord[]>([]);
-  const [loadingMonthSummary, setLoadingMonthSummary] = useState(false);
 
   const loadDailyFirstPage = useCallback(async () => {
     if (!cafeId) {
@@ -114,10 +122,10 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   }, [cafeId, filterDate, filterWorkerUid, filterShiftId]);
 
   useEffect(() => {
-    if (subTab === 'daily') {
+    if (subTab === 'daily' && !isLiveMonthFilter) {
       void loadDailyFirstPage();
     }
-  }, [subTab, loadDailyFirstPage, records.length]);
+  }, [subTab, isLiveMonthFilter, loadDailyFirstPage]);
 
   const handleLoadMoreDaily = async () => {
     if (!cafeId || !hasMoreDaily || loadingMoreDaily) return;
@@ -143,6 +151,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       setLoadingMoreDaily(false);
     }
   };
+
+  const [historicalMonthRecords, setHistoricalMonthRecords] = useState<AttendanceRecord[]>([]);
+  const [loadingMonthSummary, setLoadingMonthSummary] = useState(false);
 
   useEffect(() => {
     if (!cafeId || subTab !== 'monthly' || filterMonth === currentMonthKey) return;
@@ -175,7 +186,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   }, [shifts]);
 
   const liveStatuses = useMemo(() => {
-    const now = new Date();
+    const now = new Date(nowTick);
     return workerAccounts
       .filter((w) => w.status === 'active')
       .map((worker) => {
@@ -189,14 +200,49 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
         );
         return {worker, shift, status};
       });
-  }, [workerAccounts, shiftMap, records, cafeSettings.lateToleranceMinutes]);
+  }, [workerAccounts, shiftMap, records, cafeSettings.lateToleranceMinutes, nowTick]);
 
   const forgotCheckoutList = useMemo(
-    () => records.filter((r) => isForgotCheckout(r)),
-    [records]
+    () => {
+      const now = new Date(nowTick);
+      return records.filter((r) => isForgotCheckout(r, now));
+    },
+    [records, nowTick]
   );
 
-  const dailyFiltered = pagedDaily;
+  const dailyFiltered = useMemo(() => {
+    const matchesFilters = (r: AttendanceRecord) => {
+      if (filterDate && r.dateKey !== filterDate) return false;
+      if (filterWorkerUid !== 'all' && r.workerUid !== filterWorkerUid) return false;
+      if (filterShiftId !== 'all' && r.shiftId !== filterShiftId) return false;
+      return true;
+    };
+    const sortByCheckInDesc = (a: AttendanceRecord, b: AttendanceRecord) => {
+      const aMs = a.checkInAt instanceof Date ? a.checkInAt.getTime() : 0;
+      const bMs = b.checkInAt instanceof Date ? b.checkInAt.getTime() : 0;
+      return bMs - aMs;
+    };
+
+    if (isLiveMonthFilter) {
+      return records.filter(matchesFilters).sort(sortByCheckInDesc);
+    }
+
+    // Merge live onSnapshot records onto paged historical results so check-outs and edits update live
+    const liveMap = new Map(records.map((r) => [r.id, r]));
+    const mergedMap = new Map<string, AttendanceRecord>();
+    for (const item of pagedDaily) {
+      mergedMap.set(item.id, liveMap.get(item.id) ?? item);
+    }
+    for (const liveRec of records) {
+      if (matchesFilters(liveRec)) {
+        mergedMap.set(liveRec.id, liveRec);
+      }
+    }
+    return Array.from(mergedMap.values()).filter(matchesFilters).sort(sortByCheckInDesc);
+  }, [isLiveMonthFilter, records, pagedDaily, filterDate, filterWorkerUid, filterShiftId]);
+
+  const isDailyLoading = isLiveMonthFilter ? loading : loadingDaily;
+  const showLoadMoreDaily = !isLiveMonthFilter && hasMoreDaily;
 
   const monthlyRecordsForSelectedMonth =
     filterMonth === currentMonthKey ? records : historicalMonthRecords;
@@ -242,7 +288,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       setToast(t.attendance.manualDeletedSuccess);
       setDeleteTarget(null);
       setDeleteReason('');
-      await loadDailyFirstPage();
+      if (!isLiveMonthFilter) {
+        await loadDailyFirstPage();
+      }
     } catch {
       setDeleteError(t.auth.errors.unknown);
     } finally {
@@ -287,6 +335,16 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
           <span>{t.attendance.addManualButton}</span>
         </button>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 flex items-start gap-2.5 text-xs font-semibold text-rose-800 dark:text-rose-200"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{t.attendance.syncPermissionError}</span>
+        </div>
+      )}
 
       {toast && (
         <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
@@ -456,7 +514,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
           </div>
 
           {/* Records List */}
-          {loadingDaily ? (
+          {isDailyLoading ? (
             <p className="text-xs text-stone-500 dark:text-stone-400">{t.common.loading}</p>
           ) : dailyFiltered.length === 0 ? (
             <p className="text-xs text-stone-500 dark:text-stone-400 py-6 text-center">
@@ -575,7 +633,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
             </div>
           )}
 
-          {hasMoreDaily && (
+          {showLoadMoreDaily && (
             <div className="flex justify-center pt-2">
               <button
                 type="button"
@@ -683,7 +741,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
         onClose={() => setManualOpen(false)}
         onSaved={(msg) => {
           setToast(msg);
-          void loadDailyFirstPage();
+          if (!isLiveMonthFilter) {
+            void loadDailyFirstPage();
+          }
         }}
       />
 

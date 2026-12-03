@@ -43,7 +43,7 @@ export const WorkerAttendancePage: React.FC<WorkerAttendancePageProps> = ({
 }) => {
   const {t} = useSettings();
   const {user} = useAuth();
-  const {records, openRecord, loading} = useWorkerAttendance(
+  const {records, openRecord, loading, error: attendanceError} = useWorkerAttendance(
     user?.cafeId,
     user?.uid,
     Boolean(user && user.status === 'active')
@@ -53,6 +53,7 @@ export const WorkerAttendancePage: React.FC<WorkerAttendancePageProps> = ({
     network,
     isCafeWifi,
     isMock,
+    webMockBlocked,
     mockState,
     refresh,
     setMockState,
@@ -129,13 +130,23 @@ export const WorkerAttendancePage: React.FC<WorkerAttendancePageProps> = ({
       }
       await refresh();
     } catch (err) {
-      const code = err instanceof Error ? err.message : '';
-      if (code === 'ALREADY_CHECKED_IN') {
+      const msg = err instanceof Error ? err.message : '';
+      const firebaseCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as {code?: unknown}).code || '')
+          : '';
+      if (msg === 'ALREADY_CHECKED_IN') {
         setErrorMsg(t.attendance.alreadyCheckedInError);
-      } else if (code === 'WIFI_REQUIRED') {
+      } else if (msg === 'WIFI_REQUIRED') {
         setErrorMsg(t.attendance.mustConnectWifiHint);
-      } else if (code === 'OFFLINE_NOT_ALLOWED') {
+      } else if (msg === 'OFFLINE_NOT_ALLOWED') {
         setErrorMsg(t.attendance.offlineDisabledHint);
+      } else if (
+        firebaseCode === 'permission-denied' ||
+        msg.includes('permission-denied') ||
+        msg.includes('Missing or insufficient permissions')
+      ) {
+        setErrorMsg(t.attendance.syncPermissionError);
       } else {
         setErrorMsg(t.auth.errors.unknown);
       }
@@ -172,6 +183,30 @@ export const WorkerAttendancePage: React.FC<WorkerAttendancePageProps> = ({
           <RefreshCw className="w-4 h-4" />
         </button>
       </div>
+
+      {attendanceError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 p-4 flex items-start gap-3"
+        >
+          <AlertTriangle className="w-5 h-5 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
+          <p className="text-xs sm:text-sm font-medium text-rose-800 dark:text-rose-200 leading-relaxed">
+            {t.attendance.syncPermissionError}
+          </p>
+        </div>
+      )}
+
+      {webMockBlocked && !network.errorCode && (
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 flex items-start gap-3"
+        >
+          <WifiOff className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-200 leading-relaxed">
+            {t.attendance.webMockDisabledAlert}
+          </p>
+        </div>
+      )}
 
       {/* Android Permission / GPS Warnings */}
       {network.errorCode === 'permission_denied' && (

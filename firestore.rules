@@ -1520,7 +1520,16 @@ service cloud.firestore {
     }
 
     match /counters/{counterId} {
-      allow get: if isValidId(counterId) && isActiveUserInCafe(existing().cafeId);
+      allow get: if isValidId(counterId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+            && counterId.matches('^' + callerUser().cafeId + '_[0-9]{8}$')
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
       allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(counterId)
         && isActiveUserInCafe(incoming().cafeId)
@@ -1645,8 +1654,23 @@ service cloud.firestore {
 
     match /attendanceLocks/{workerUid} {
       allow get: if isValidId(workerUid) && (
-        isAdminInCafe(existing().cafeId)
-        || (isActiveUserInCafe(existing().cafeId) && request.auth.uid == workerUid)
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && (
+              (isActiveUserInCafe(callerUser().cafeId) && request.auth.uid == workerUid)
+              || (
+                isAdminInCafe(callerUser().cafeId)
+                && exists(/databases/$(database)/documents/users/$(workerUid))
+                && get(/databases/$(database)/documents/users/$(workerUid)).data.cafeId == callerUser().cafeId
+              )
+            )
+          )
+          : (
+            isAdminInCafe(existing().cafeId)
+            || (isActiveUserInCafe(existing().cafeId) && request.auth.uid == workerUid)
+          )
       );
       allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(workerUid)
@@ -1845,12 +1869,20 @@ service cloud.firestore {
     match /payroll/{payrollId} {
       // Workers ONLY read approved/paid slips (never drafts), enforced via deterministic workerReadKey
       allow get: if isValidPayrollId(payrollId) && (
-        isAdminInCafe(existing().cafeId)
-        || (
-          isActiveUserInCafe(existing().cafeId)
-          && existing().workerUid == request.auth.uid
-          && existing().status in ['approved', 'paid']
-        )
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isAdminInCafe(callerUser().cafeId)
+          )
+          : (
+            isAdminInCafe(existing().cafeId)
+            || (
+              isActiveUserInCafe(existing().cafeId)
+              && existing().workerUid == request.auth.uid
+              && existing().status in ['approved', 'paid']
+            )
+          )
       );
       allow list: if isAdminInCafe(resource.data.cafeId) || (
         isActiveUserInCafe(resource.data.cafeId) && (
@@ -1955,7 +1987,15 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
-      allow get: if isValidPayrollId(expenseId) && isAdminInCafe(existing().cafeId);
+      allow get: if isValidPayrollId(expenseId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isAdminInCafe(callerUser().cafeId)
+          )
+          : isAdminInCafe(existing().cafeId)
+      );
       allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidPayrollId(expenseId)
         && isAdminInCafe(incoming().cafeId)
@@ -2017,7 +2057,16 @@ service cloud.firestore {
     }
 
     match /dailySummaries/{summaryId} {
-      allow get: if isValidId(summaryId) && isActiveUserInCafe(existing().cafeId);
+      allow get: if isValidId(summaryId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+            && summaryId.matches('^' + callerUser().cafeId + '_\\d{4}-\\d{2}-\\d{2}$')
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
       allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(summaryId)
         && isValidDailySummary(incoming(), summaryId)
@@ -2055,7 +2104,7 @@ service cloud.firestore {
             && incoming().completedOrdersCount == existing().completedOrdersCount + 1
             && incoming().cancelledOrdersCount == existing().cancelledOrdersCount
             && incoming().cancelledAmount == existing().cancelledAmount
-            && incoming().totalCost >= existing().totalCost
+            && incoming().totalCost >= existing().totalCost - 0.001
             && incoming().totalItemsSold > existing().totalItemsSold
             && matchesOrderForSummaryUpdate(
               incoming(),
@@ -2107,14 +2156,23 @@ service cloud.firestore {
     // --- Phase 6: Shift Closing & In-App Notifications ---
     match /shiftClosings/{closingId} {
       allow get: if isValidCompositeId(closingId) && (
-        isAdminInCafe(existing().cafeId)
-        || (isActiveUserInCafe(existing().cafeId) && (
-          existing().workerUid == request.auth.uid
-          || (
-            callerUser().shiftId != ''
-            && existing().shiftId == callerUser().shiftId
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+            && closingId.matches('^' + callerUser().cafeId + '_[a-zA-Z0-9_\\-]+_\\d{4}-\\d{2}-\\d{2}$')
           )
-        ))
+          : (
+            isAdminInCafe(existing().cafeId)
+            || (isActiveUserInCafe(existing().cafeId) && (
+              existing().workerUid == request.auth.uid
+              || (
+                callerUser().shiftId != ''
+                && existing().shiftId == callerUser().shiftId
+              )
+            ))
+          )
       );
       allow list: if isAdminInCafe(resource.data.cafeId) || (
         isActiveUserInCafe(resource.data.cafeId) && resource.data.workerUid == request.auth.uid

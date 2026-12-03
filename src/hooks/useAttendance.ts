@@ -9,11 +9,13 @@ import {isForgotCheckout} from '../utils/attendance';
 export function useAdminAttendance(cafeId?: string, enabled: boolean = true) {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
     if (!enabled || !cafeId) {
       setRecords([]);
       setLoading(false);
+      setError(null);
       return;
     }
 
@@ -23,8 +25,10 @@ export function useAdminAttendance(cafeId?: string, enabled: boolean = true) {
       (data) => {
         setRecords(data);
         setLoading(false);
+        setError(null);
       },
-      () => {
+      (err) => {
+        setError(err);
         setLoading(false);
       }
     );
@@ -37,7 +41,7 @@ export function useAdminAttendance(cafeId?: string, enabled: boolean = true) {
     [records]
   );
 
-  return {records, forgotCheckoutRecords, loading};
+  return {records, forgotCheckoutRecords, loading, error};
 }
 
 export function useWorkerAttendance(
@@ -47,11 +51,13 @@ export function useWorkerAttendance(
 ) {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
     if (!enabled || !cafeId || !workerUid) {
       setRecords([]);
       setLoading(false);
+      setError(null);
       return;
     }
 
@@ -62,8 +68,10 @@ export function useWorkerAttendance(
       (data) => {
         setRecords(data);
         setLoading(false);
+        setError(null);
       },
-      () => {
+      (err) => {
+        setError(err);
         setLoading(false);
       }
     );
@@ -76,5 +84,5 @@ export function useWorkerAttendance(
     [records]
   );
 
-  return {records, openRecord, loading};
+  return {records, openRecord, loading, error};
 }

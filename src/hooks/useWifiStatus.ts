@@ -28,8 +28,19 @@ export function useWifiStatus(settings?: CafeAttendanceSettings | null) {
   );
 
   const {provider, isMock, isNativeCapacitor} = getWifiProvider(mockModeEnabled);
+  const webMockBlocked = !isNativeCapacitor && !mockModeEnabled;
 
   const refresh = useCallback(async () => {
+    if (webMockBlocked) {
+      setNetwork({
+        ssid: null,
+        bssid: null,
+        isWifiEnabled: false,
+        permissionStatus: 'granted',
+      });
+      setIsCafeWifi(false);
+      return;
+    }
     mockWifiProvider.setAllowedNetworks(allowedNetworks);
     const [info, connected] = await Promise.all([
       provider.getCurrentNetwork(),
@@ -38,7 +49,7 @@ export function useWifiStatus(settings?: CafeAttendanceSettings | null) {
     setNetwork(info);
     setIsCafeWifi(connected);
     setMockStateValue(mockWifiProvider.getMockState());
-  }, [provider, JSON.stringify(allowedNetworks)]);
+  }, [provider, webMockBlocked, JSON.stringify(allowedNetworks)]);
 
   useEffect(() => {
     void refresh();
@@ -48,9 +59,33 @@ export function useWifiStatus(settings?: CafeAttendanceSettings | null) {
     const handler = () => {
       void refresh();
     };
+    const visibilityHandler = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    };
     window.addEventListener(WIFI_MOCK_EVENT, handler);
-    return () => window.removeEventListener(WIFI_MOCK_EVENT, handler);
-  }, [refresh]);
+    window.addEventListener('focus', handler);
+    window.addEventListener('online', handler);
+    document.addEventListener('visibilitychange', visibilityHandler);
+
+    let intervalId: number | undefined;
+    if (isNativeCapacitor && !mockModeEnabled) {
+      intervalId = window.setInterval(() => {
+        void refresh();
+      }, 15000);
+    }
+
+    return () => {
+      window.removeEventListener(WIFI_MOCK_EVENT, handler);
+      window.removeEventListener('focus', handler);
+      window.removeEventListener('online', handler);
+      document.removeEventListener('visibilitychange', visibilityHandler);
+      if (intervalId !== undefined) {
+        window.clearInterval(intervalId);
+      }
+    };
+  }, [refresh, isNativeCapacitor, mockModeEnabled]);
 
   const setMockState = useCallback(
     async (state: MockWifiState) => {
@@ -70,6 +105,7 @@ export function useWifiStatus(settings?: CafeAttendanceSettings | null) {
     isCafeWifi,
     isMock,
     isNativeCapacitor,
+    webMockBlocked,
     mockState,
     refresh,
     setMockState,

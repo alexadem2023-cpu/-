@@ -79,13 +79,16 @@ const AdminShell: React.FC = () => {
   const isAdmin = user?.role === 'admin';
   const {workers, loading: workersLoading} = useWorkers(user?.cafeId, isAdmin);
   const {shifts, loading: shiftsLoading} = useShifts(user?.cafeId, isAdmin);
-  const {items: inventoryItems, loading: inventoryLoading} = useInventory(
+  const {items: inventoryItems, loading: inventoryLoading, error: inventoryError} = useInventory(
     user?.cafeId,
     isAdmin
   );
   const {movements} = useStockMovements(user?.cafeId, isAdmin);
-  const {categories} = useCategories(user?.cafeId, isAdmin);
-  const {products, loading: productsLoading} = useProducts(user?.cafeId, isAdmin);
+  const {categories, error: categoriesError} = useCategories(user?.cafeId, isAdmin);
+  const {products, loading: productsLoading, error: productsError} = useProducts(
+    user?.cafeId,
+    isAdmin
+  );
   const {orders, loading: ordersLoading} = useAdminOrders(user?.cafeId, isAdmin);
   const {requests: cancelRequests, loading: cancelsLoading} =
     useAdminCancelRequests(user?.cafeId, isAdmin);
@@ -94,6 +97,7 @@ const AdminShell: React.FC = () => {
     records: attendanceRecords,
     forgotCheckoutRecords,
     loading: attendanceLoading,
+    error: attendanceError,
   } = useAdminAttendance(user?.cafeId, isAdmin);
   const {payrollSlips, loading: payrollLoading} = usePayroll(
     isAdmin ? 'admin' : undefined,
@@ -244,6 +248,7 @@ const AdminShell: React.FC = () => {
           categories={categories}
           inventoryItems={inventoryItems}
           loading={productsLoading}
+          error={productsError || categoriesError || inventoryError}
         />
       )}
       {activeTab === 'products' && (
@@ -258,6 +263,8 @@ const AdminShell: React.FC = () => {
         <InventoryPage
           items={inventoryItems}
           movements={movements}
+          products={products}
+          categories={categories}
           loading={inventoryLoading}
         />
       )}
@@ -291,6 +298,7 @@ const AdminShell: React.FC = () => {
             shifts={shifts}
             cafeSettings={cafeSettings}
             loading={attendanceLoading}
+            error={attendanceError}
           />
         )}
         {activeTab === 'payroll' && (

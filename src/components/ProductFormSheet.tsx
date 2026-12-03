@@ -12,8 +12,11 @@ import {
 import {getLocalizedName} from '../utils/formatters';
 import {
   calculateRecipeCost,
+  calculateYieldPerServing,
+  formatQty,
   getCompatibleUnits,
   getDefaultRecipeUnit,
+  inferYieldFromServing,
   roundTND,
 } from '../utils/units';
 import {BottomSheet} from './BottomSheet';
@@ -46,6 +49,12 @@ export const ProductFormSheet: React.FC<ProductFormSheetProps> = ({
   const [imageUrl, setImageUrl] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [recipe, setRecipe] = useState<RecipeItem[]>([]);
+  const [batchRows, setBatchRows] = useState<
+    Record<
+      number,
+      {active: boolean; batchQty: string; batchUnit: InventoryUnit; servings: string}
+    >
+  >({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -57,6 +66,7 @@ export const ProductFormSheet: React.FC<ProductFormSheetProps> = ({
   useEffect(() => {
     if (!open) return;
     setError('');
+    setBatchRows({});
     if (editingProduct) {
       setNameAr(editingProduct.nameAr);
       setNameEn(editingProduct.nameEn);
@@ -116,10 +126,74 @@ export const ProductFormSheet: React.FC<ProductFormSheetProps> = ({
         return next;
       })
     );
+    if (patch.itemId) {
+      setBatchRows((prev) => {
+        const copy = {...prev};
+        delete copy[idx];
+        return copy;
+      });
+    }
   };
 
   const handleRemoveIngredient = (idx: number) => {
     setRecipe((prev) => prev.filter((_, i) => i !== idx));
+    setBatchRows({});
+  };
+
+  const toggleRowBatchMode = (idx: number, row: RecipeItem, mat?: InventoryItem) => {
+    const current = batchRows[idx];
+    if (current?.active) {
+      setBatchRows((prev) => ({
+        ...prev,
+        [idx]: {...current, active: false},
+      }));
+      return;
+    }
+
+    const stockUnit = mat?.unit || row.unit;
+    const inferred = inferYieldFromServing(row.quantity, row.unit, stockUnit);
+    const nextState = {
+      active: true,
+      batchQty: inferred ? String(inferred.batchQty) : '1',
+      batchUnit: inferred ? inferred.batchUnit : stockUnit,
+      servings: inferred ? String(inferred.servingsCount) : '80',
+    };
+    setBatchRows((prev) => ({...prev, [idx]: nextState}));
+
+    const computed = calculateYieldPerServing(
+      Number(nextState.batchQty) || 1,
+      nextState.batchUnit,
+      Number(nextState.servings) || 1,
+      stockUnit
+    );
+    if (computed.quantity > 0) {
+      handleUpdateIngredient(idx, {quantity: computed.quantity, unit: computed.unit});
+    }
+  };
+
+  const updateRowBatchDraft = (
+    idx: number,
+    patch: Partial<{batchQty: string; batchUnit: InventoryUnit; servings: string}>,
+    stockUnit: InventoryUnit
+  ) => {
+    const existing = batchRows[idx] || {
+      active: true,
+      batchQty: '1',
+      batchUnit: stockUnit,
+      servings: '80',
+    };
+    const next = {...existing, ...patch, active: true};
+    setBatchRows((prev) => ({...prev, [idx]: next}));
+
+    const computed = calculateYieldPerServing(
+      Number(next.batchQty) || 0,
+      next.batchUnit,
+      Number(next.servings) || 0,
+      stockUnit
+    );
+    if (computed.quantity > 0) {
+      handleUpdateIngredient(idx, {quantity: computed.quantity, unit: computed.unit});
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -254,6 +328,15 @@ export const ProductFormSheet: React.FC<ProductFormSheetProps> = ({
           </div>
         </div>
 
+        {categories.length === 0 && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200"
+          >
+            {t.products.noCategoriesWarning}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
           <div>
             <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1.5">
@@ -320,66 +403,154 @@ export const ProductFormSheet: React.FC<ProductFormSheetProps> = ({
               {t.products.noRecipeHint}
             </p>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {recipe.map((row, idx) => {
                 const mat = inventoryMap.get(row.itemId);
+                const stockUnit = mat?.unit || row.unit;
                 const compatibleUnits = mat ? getCompatibleUnits(mat.unit) : [row.unit];
+                const batchDraft = batchRows[idx];
+                const isBatchActive = !!batchDraft?.active;
+                const inferred = !isBatchActive
+                  ? inferYieldFromServing(row.quantity, row.unit, stockUnit)
+                  : null;
+
                 return (
                   <div
                     key={`${idx}_${row.itemId}`}
-                    className="grid grid-cols-12 gap-2 items-center"
+                    className="rounded-xl border border-stone-200/80 dark:border-stone-700/80 bg-white/70 dark:bg-stone-900/60 p-2.5 space-y-2"
                   >
-                    <select
-                      aria-label={t.products.ingredientMaterial}
-                      value={row.itemId}
-                      onChange={(e) => handleUpdateIngredient(idx, {itemId: e.target.value})}
-                      className="col-span-5 min-h-[40px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 text-xs text-stone-900 dark:text-stone-100"
-                    >
-                      {inventoryItems.map((inv) => (
-                        <option key={inv.id} value={inv.id}>
-                          {inv.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="grid grid-cols-12 gap-2 items-center">
+                      <select
+                        aria-label={t.products.ingredientMaterial}
+                        value={row.itemId}
+                        onChange={(e) => handleUpdateIngredient(idx, {itemId: e.target.value})}
+                        className="col-span-6 min-h-[38px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 text-xs text-stone-900 dark:text-stone-100"
+                      >
+                        {inventoryItems.map((inv) => (
+                          <option key={inv.id} value={inv.id}>
+                            {inv.name}
+                          </option>
+                        ))}
+                      </select>
 
-                    <input
-                      type="number"
-                      aria-label={t.products.ingredientQty}
-                      step="0.001"
-                      min="0.001"
-                      dir="ltr"
-                      value={row.quantity}
-                      onChange={(e) =>
-                        handleUpdateIngredient(idx, {
-                          quantity: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="col-span-3 min-h-[40px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 text-xs font-mono-tabular text-stone-900 dark:text-stone-100"
-                    />
+                      <button
+                        type="button"
+                        onClick={() => toggleRowBatchMode(idx, row, mat)}
+                        className={`col-span-5 min-h-[38px] rounded-lg border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          isBatchActive
+                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                            : 'border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
+                        }`}
+                      >
+                        {isBatchActive
+                          ? t.products.entryModeByBatch
+                          : t.products.switchToBatchHint}
+                      </button>
 
-                    <select
-                      aria-label={t.products.ingredientUnit}
-                      value={row.unit}
-                      onChange={(e) =>
-                        handleUpdateIngredient(idx, {unit: e.target.value as InventoryUnit})
-                      }
-                      className="col-span-3 min-h-[40px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-1.5 text-xs text-stone-900 dark:text-stone-100"
-                    >
-                      {compatibleUnits.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
+                      <button
+                        type="button"
+                        aria-label={t.common.delete}
+                        onClick={() => handleRemoveIngredient(idx)}
+                        className="col-span-1 min-h-[38px] flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
 
-                    <button
-                      type="button"
-                      aria-label={t.common.delete}
-                      onClick={() => handleRemoveIngredient(idx)}
-                      className="col-span-1 min-h-[40px] flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {isBatchActive ? (
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-12 gap-1.5 items-center">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0.001"
+                            dir="ltr"
+                            aria-label={t.products.batchQtyLabel}
+                            value={batchDraft.batchQty}
+                            onChange={(e) =>
+                              updateRowBatchDraft(idx, {batchQty: e.target.value}, stockUnit)
+                            }
+                            className="col-span-3 min-h-[38px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 text-xs font-mono-tabular text-stone-900 dark:text-stone-100"
+                          />
+                          <select
+                            aria-label={t.products.ingredientUnit}
+                            value={batchDraft.batchUnit}
+                            onChange={(e) =>
+                              updateRowBatchDraft(
+                                idx,
+                                {batchUnit: e.target.value as InventoryUnit},
+                                stockUnit
+                              )
+                            }
+                            className="col-span-3 min-h-[38px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-1.5 text-xs text-stone-900 dark:text-stone-100"
+                          >
+                            {compatibleUnits.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="col-span-1 text-center text-xs font-bold text-stone-500">
+                            ÷
+                          </span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="1"
+                            dir="ltr"
+                            aria-label={t.products.servingsCountLabel}
+                            value={batchDraft.servings}
+                            onChange={(e) =>
+                              updateRowBatchDraft(idx, {servings: e.target.value}, stockUnit)
+                            }
+                            className="col-span-5 min-h-[38px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 text-xs font-mono-tabular text-stone-900 dark:text-stone-100"
+                          />
+                        </div>
+                        <p className="text-[11px] font-mono-tabular text-amber-800 dark:text-amber-300">
+                          = {formatQty(row.quantity, row.unit)} {row.unit} / {t.products.perServingShort}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="grid grid-cols-12 gap-2 items-center">
+                          <input
+                            type="number"
+                            aria-label={t.products.ingredientQty}
+                            step="any"
+                            min="0.0001"
+                            dir="ltr"
+                            value={row.quantity}
+                            onChange={(e) =>
+                              handleUpdateIngredient(idx, {
+                                quantity: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="col-span-7 min-h-[38px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 text-xs font-mono-tabular text-stone-900 dark:text-stone-100"
+                          />
+
+                          <select
+                            aria-label={t.products.ingredientUnit}
+                            value={row.unit}
+                            onChange={(e) =>
+                              handleUpdateIngredient(idx, {unit: e.target.value as InventoryUnit})
+                            }
+                            className="col-span-5 min-h-[38px] rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-1.5 text-xs text-stone-900 dark:text-stone-100"
+                          >
+                            {compatibleUnits.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {inferred && (
+                          <p className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400">
+                            ≈ {inferred.servingsCount} / {inferred.batchQty} {inferred.batchUnit}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Banknote,
   CheckCircle2,
   ClipboardCheck,
@@ -7,6 +8,7 @@ import {
   Fingerprint,
   Home,
   Moon,
+  Package,
   Receipt,
   Settings,
   ShoppingBag,
@@ -14,9 +16,10 @@ import {
   Wallet,
   Wifi,
 } from 'lucide-react';
-import React, {useState} from 'react';
+import React, {useMemo, useState} from 'react';
 import {NotificationsBell} from '../components/NotificationsBell';
 import {SettingsPanel} from '../components/SettingsPanel';
+import {WorkerInventorySheet} from '../components/WorkerInventorySheet';
 import {WorkerShiftClosingModal} from '../components/WorkerShiftClosingModal';
 import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
@@ -48,9 +51,15 @@ export const WorkerHomePage: React.FC = () => {
   const {cafeSettings} = useCafeSettings(user?.cafeId, enabled);
   const {network, isCafeWifi} = useWifiStatus(cafeSettings);
 
-  const {categories} = useCategories(user?.cafeId, enabled);
-  const {products, loading: productsLoading} = useProducts(user?.cafeId, enabled);
-  const {items: inventoryItems} = useInventory(user?.cafeId, enabled);
+  const {categories, error: categoriesError} = useCategories(user?.cafeId, enabled);
+  const {products, loading: productsLoading, error: productsError} = useProducts(
+    user?.cafeId,
+    enabled
+  );
+  const {items: inventoryItems, error: inventoryError} = useInventory(
+    user?.cafeId,
+    enabled
+  );
   const {orders: shiftOrdersToday, loading: ordersLoading} =
     useWorkerShiftOrdersToday(user, enabled);
   const {requests: workerCancelRequests} = useWorkerCancelRequests(
@@ -78,6 +87,13 @@ export const WorkerHomePage: React.FC = () => {
 
   const [tab, setTab] = useState<WorkerTab>('pos');
   const [closingModalOpen, setClosingModalOpen] = useState(false);
+  const [materialsSheetOpen, setMaterialsSheetOpen] = useState(false);
+
+  const posSyncError = productsError || categoriesError || inventoryError;
+  const lowMaterialsCount = useMemo(
+    () => inventoryItems.filter((it) => it.currentQty <= it.minThreshold).length,
+    [inventoryItems]
+  );
 
   const handleNotificationNavigate = (target: NotificationTargetTab) => {
     if (target === 'orders' || target === 'cancellations') {
@@ -131,6 +147,7 @@ export const WorkerHomePage: React.FC = () => {
             categories={categories}
             inventoryItems={inventoryItems}
             loading={productsLoading}
+            error={posSyncError}
           />
         )}
 
@@ -295,6 +312,46 @@ export const WorkerHomePage: React.FC = () => {
                 </button>
               </div>
             </section>
+            {/* Raw Materials & Stock Card */}
+            <section className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-stone-900 dark:text-stone-100">
+                  <Package className="w-4 h-4 text-amber-700 dark:text-amber-500" />
+                  <span>{t.workerHome.materialsCardTitle}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMaterialsSheetOpen(true)}
+                  className="text-xs font-semibold text-[#3B2314] dark:text-amber-400 hover:underline"
+                >
+                  {t.workerHome.viewMaterialsAction}
+                </button>
+              </div>
+
+              {inventoryError ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 flex items-center gap-2 text-xs text-rose-800 dark:text-rose-200"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{t.pos.dataSyncError}</span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm font-bold font-mono-tabular text-stone-900 dark:text-stone-100">
+                    {inventoryItems.length}{' '}
+                    <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                      {t.workerHome.materialsCountLabel}
+                    </span>
+                  </p>
+                  {lowMaterialsCount > 0 && (
+                    <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 font-mono-tabular">
+                      {lowMaterialsCount} {t.workerHome.materialsLowCountLabel}
+                    </span>
+                  )}
+                </div>
+              )}
+            </section>
           </div>
         )}
       </main>
@@ -306,6 +363,13 @@ export const WorkerHomePage: React.FC = () => {
         shift={shift}
         cafeSettings={cafeSettings}
         todayClosing={todayClosing}
+      />
+
+      <WorkerInventorySheet
+        open={materialsSheetOpen}
+        items={inventoryItems}
+        error={inventoryError}
+        onClose={() => setMaterialsSheetOpen(false)}
       />
 
       {/* Fixed Thumb-Zone Bottom Navigation (6 Tabs) */}

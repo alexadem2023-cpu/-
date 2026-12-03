@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {getShiftById, subscribeToShifts} from '../services/shiftService';
+import {subscribeToShiftById, subscribeToShifts} from '../services/shiftService';
 import {Shift} from '../types/models';
 
 export function useShifts(cafeId: string | undefined, enabled: boolean) {
@@ -39,7 +39,6 @@ export function useWorkerAssignedShift(shiftId: string | undefined) {
   const [loading, setLoading] = useState(Boolean(shiftId));
 
   useEffect(() => {
-    let active = true;
     if (!shiftId) {
       setShift(null);
       setLoading(false);
@@ -47,23 +46,19 @@ export function useWorkerAssignedShift(shiftId: string | undefined) {
     }
 
     setLoading(true);
-    getShiftById(shiftId)
-      .then((res) => {
-        if (active) {
-          setShift(res);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setShift(null);
-          setLoading(false);
-        }
-      });
+    const unsubscribe = subscribeToShiftById(
+      shiftId,
+      (res) => {
+        setShift(res);
+        setLoading(false);
+      },
+      () => {
+        setShift(null);
+        setLoading(false);
+      }
+    );
 
-    return () => {
-      active = false;
-    };
+    return () => unsubscribe();
   }, [shiftId]);
 
   return {shift, loading};
