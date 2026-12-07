@@ -13,6 +13,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {submitAdvanceRequest} from '../services/advanceService';
 import {AdvanceRequest, CashAdvance, PayrollSlip} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime} from '../utils/formatters';
 
 interface WorkerPayrollPageProps {
@@ -76,8 +77,8 @@ export const WorkerPayrollPage: React.FC<WorkerPayrollPageProps> = ({
       setReqAmount('');
       setReqReason('');
       showToast(t.advanceRequests.requestSentSuccess);
-    } catch {
-      setReqError(t.auth.errors.unknown);
+    } catch (err) {
+      setReqError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

@@ -13,6 +13,7 @@ import {
   Shift,
   ShiftClosing,
 } from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {getTodayDateKey, roundTND} from '../utils/units';
 import {BottomSheet} from './BottomSheet';
 
@@ -115,7 +116,7 @@ export const WorkerShiftClosingModal: React.FC<WorkerShiftClosingModalProps> = (
       } else if (code === 'OFFLINE_NOT_ALLOWED') {
         setErrorMsg(t.shiftClosings.offlineBlockedError);
       } else {
-        setErrorMsg(t.auth.errors.unknown);
+        setErrorMsg(mapAppError(err, t));
       }
     } finally {
       setSubmitting(false);

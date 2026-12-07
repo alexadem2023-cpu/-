@@ -27,6 +27,7 @@ import {
   UpdateWorkerInput,
   UserAccount,
 } from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 
 interface WorkersPageProps {
   workers: UserAccount[];
@@ -48,6 +49,7 @@ export const WorkersPage: React.FC<WorkersPageProps> = ({workers, shifts, loadin
   const [deleteTarget, setDeleteTarget] = useState<UserAccount | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const shiftMap = useMemo(() => {
     const map = new Map<string, Shift>();
@@ -89,9 +91,14 @@ export const WorkersPage: React.FC<WorkersPageProps> = ({workers, shifts, loadin
 
   const handleToggleStatus = async (worker: UserAccount) => {
     if (!adminUser) return;
+    setErrorMsg(null);
     const nextStatus = worker.status === 'active' ? 'suspended' : 'active';
-    await toggleWorkerStatus(adminUser, worker, nextStatus);
-    showToast(t.workers.statusChangedSuccess);
+    try {
+      await toggleWorkerStatus(adminUser, worker, nextStatus);
+      showToast(t.workers.statusChangedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+    }
   };
 
   const handleResetPassword = async (worker: UserAccount, newPassword: string) => {
@@ -103,10 +110,14 @@ export const WorkersPage: React.FC<WorkersPageProps> = ({workers, shifts, loadin
   const handleDelete = async () => {
     if (!adminUser || !deleteTarget) return;
     setBusyAction(true);
+    setErrorMsg(null);
     try {
       await deleteWorkerAccount(adminUser, deleteTarget);
       setDeleteTarget(null);
       showToast(t.workers.deletedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+      setDeleteTarget(null);
     } finally {
       setBusyAction(false);
     }
@@ -142,6 +153,15 @@ export const WorkersPage: React.FC<WorkersPageProps> = ({workers, shifts, loadin
           className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-200"
         >
           {feedback}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
         </div>
       )}
 

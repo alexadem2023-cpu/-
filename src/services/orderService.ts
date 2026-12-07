@@ -32,6 +32,7 @@ import {
   InventoryUnit,
   Order,
   OrderItem,
+  OrderPaymentMethod,
   OrderStatus,
   PaginatedResult,
   RecipeItem,
@@ -80,7 +81,9 @@ export function mapOrderDoc(id: string, data: DocumentData): Order {
     totalAmount: Number(data.totalAmount || 0),
     totalCost: typeof data.totalCost === 'number' ? Number(data.totalCost) : undefined,
     isOfflineOrder: Boolean(data.isOfflineOrder),
-    paymentMethod: 'cash',
+    paymentMethod: data.paymentMethod === 'credit' ? 'credit' : 'cash',
+    customerId: data.customerId ? String(data.customerId) : undefined,
+    customerName: data.customerName ? String(data.customerName) : undefined,
     note: String(data.note || ''),
     status: (data.status as OrderStatus) || 'completed',
     workerUid: String(data.workerUid || ''),
@@ -412,17 +415,25 @@ export interface OrderCreationResult {
   totalAmount: number;
   negativeStockItems: string[];
   isOfflineOrder?: boolean;
+  paymentMethod?: OrderPaymentMethod;
+  customerName?: string;
+}
+
+export interface CreateOrderOptions {
+  paymentMethod?: OrderPaymentMethod;
+  customerId?: string;
 }
 
 function isOfflineNetworkError(error: unknown): boolean {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
-  const code = (error as {code?: string})?.code || '';
-  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const code = String((error as {code?: string})?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
   return (
     code === 'unavailable' ||
+    code === 'auth/network-request-failed' ||
     msg.includes('client is offline') ||
-    msg.includes('network') ||
-    msg.includes('failed to get document')
+    msg.includes('network-request-failed') ||
+    msg.includes('network error')
   );
 }
 
@@ -474,11 +485,14 @@ async function createOfflineOrderBatch(
       orderTotalCost = roundTND(orderTotalCost + roundTND(unitCost * qty));
       orderTotalItemsSold += qty;
 
+      const fallbackName =
+        String(pData.nameAr || pData.nameEn || pData.nameFr || 'Item').trim().slice(0, 100) ||
+        'Item';
       orderItems.push({
         productId: snap.id,
-        nameAr: String(pData.nameAr || ''),
-        nameEn: String(pData.nameEn || ''),
-        nameFr: String(pData.nameFr || ''),
+        nameAr: String(pData.nameAr || '').trim().slice(0, 100) || fallbackName,
+        nameEn: String(pData.nameEn || '').trim().slice(0, 100) || fallbackName,
+        nameFr: String(pData.nameFr || '').trim().slice(0, 100) || fallbackName,
         unitPrice,
         costAtSale: unitCost,
         quantity: qty,
@@ -548,7 +562,7 @@ async function createOfflineOrderBatch(
         throw new Error('CROSS_TENANT_ACCESS_DENIED');
       }
       const invUnit = (invData.unit as InventoryUnit) || 'piece';
-      const invName = String(invData.name || '');
+      const invName = String(invData.name || '').trim().slice(0, 100) || 'Item';
       const currentQty = Number(invData.currentQty || 0);
 
       const demands = demandByItem.get(itemId) || [];
@@ -621,13 +635,30 @@ async function createOfflineOrderBatch(
 export async function createOrderTransaction(
   worker: UserAccount,
   cartEntries: CartEntry[],
-  note: string
+  note: string,
+  options?: CreateOrderOptions
 ): Promise<OrderCreationResult> {
+  const paymentMethod: OrderPaymentMethod =
+    options?.paymentMethod === 'credit' ? 'credit' : 'cash';
+
   if (cartEntries.length === 0 || cartEntries.length > 7) {
     throw new Error('INVALID_CART_SIZE');
   }
+  if (paymentMethod === 'credit' && cartEntries.length > 5) {
+    throw new Error('ORDER_SPLIT_CREDIT');
+  }
+
+  const customerId =
+    paymentMethod === 'credit' ? String(options?.customerId || '').trim() : '';
+
+  if (paymentMethod === 'credit' && !customerId) {
+    throw new Error('CREDIT_CUSTOMER_REQUIRED');
+  }
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (paymentMethod === 'credit') {
+      throw new Error('CREDIT_REQUIRES_ONLINE');
+    }
     return createOfflineOrderBatch(worker, cartEntries, note);
   }
 
@@ -638,15 +669,36 @@ export async function createOrderTransaction(
   const counterRef = doc(db, 'counters', counterId);
   const summaryRef = getSummaryDocRef(cafeId, dateKey);
   const orderRef = doc(collection(db, 'orders'));
+  const customerRef = paymentMethod === 'credit' ? doc(db, 'customers', customerId) : null;
+  const userRef = doc(db, 'users', worker.uid);
 
   try {
     return await runTransaction(db, async (tx) => {
-      // 1. Read counter, dailySummary, and all products in the cart
-      const [counterSnap, summarySnap, ...productSnaps] = await Promise.all([
-        tx.get(counterRef),
-        tx.get(summaryRef),
-        ...cartEntries.map((c) => tx.get(doc(db, 'products', c.productId))),
-      ]);
+      // 1. Read user, counter, dailySummary, customer (if credit), and all products in the cart
+      const [userSnap, counterSnap, summarySnap, customerSnap, ...productSnaps] =
+        await Promise.all([
+          tx.get(userRef),
+          tx.get(counterRef),
+          tx.get(summaryRef),
+          customerRef ? tx.get(customerRef) : Promise.resolve(null),
+          ...cartEntries.map((c) => tx.get(doc(db, 'products', c.productId))),
+        ]);
+
+      const liveUserData = userSnap.exists() ? userSnap.data() : null;
+      if (liveUserData && String(liveUserData.cafeId || '') !== cafeId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
+      const liveShiftId = liveUserData
+        ? typeof liveUserData.shiftId === 'string'
+          ? liveUserData.shiftId
+          : ''
+        : typeof worker.shiftId === 'string'
+          ? worker.shiftId
+          : '';
+      const liveUsername =
+        String(liveUserData?.username || worker.username || '')
+          .trim()
+          .slice(0, 60) || 'user';
 
       const orderItems: OrderItem[] = [];
       let totalAmount = 0;
@@ -681,11 +733,14 @@ export async function createOrderTransaction(
         orderTotalCost = roundTND(orderTotalCost + roundTND(unitCost * qty));
         orderTotalItemsSold += qty;
 
+        const fallbackName =
+          String(pData.nameAr || pData.nameEn || pData.nameFr || 'Item').trim().slice(0, 100) ||
+          'Item';
         orderItems.push({
           productId: snap.id,
-          nameAr: String(pData.nameAr || ''),
-          nameEn: String(pData.nameEn || ''),
-          nameFr: String(pData.nameFr || ''),
+          nameAr: String(pData.nameAr || '').trim().slice(0, 100) || fallbackName,
+          nameEn: String(pData.nameEn || '').trim().slice(0, 100) || fallbackName,
+          nameFr: String(pData.nameFr || '').trim().slice(0, 100) || fallbackName,
           unitPrice,
           costAtSale: unitCost,
           quantity: qty,
@@ -706,12 +761,48 @@ export async function createOrderTransaction(
 
       // 2. Read all unique inventory documents BEFORE any writes
       const uniqueItemIds = Array.from(demandByItem.keys());
+      const lookupOverhead = paymentMethod === 'credit' ? 9 : 4;
+      if (cartEntries.length + uniqueItemIds.length * 2 + lookupOverhead > 20) {
+        throw new Error(
+          paymentMethod === 'credit' ? 'ORDER_SPLIT_CREDIT' : 'ORDER_SPLIT_REQUIRED'
+        );
+      }
       const invSnaps = await Promise.all(
         uniqueItemIds.map((itemId) => tx.get(doc(db, 'inventory', itemId)))
       );
 
       const nextSeq = counterSnap.exists() ? Number(counterSnap.data().seq || 0) + 1 : 1;
       const now = serverTimestamp();
+
+      // Validate customer credit ceiling before writing
+      let customerName = '';
+      let prevDebt = 0;
+      let nextDebt = 0;
+      let prevTotalCreditSales = 0;
+
+      if (paymentMethod === 'credit') {
+        if (totalAmount <= 0) {
+          throw new Error('CREDIT_ZERO_AMOUNT');
+        }
+        if (!customerSnap || !customerSnap.exists()) {
+          throw new Error('CUSTOMER_NOT_FOUND');
+        }
+        const cData = customerSnap.data();
+        if (String(cData.cafeId || '') !== cafeId) {
+          throw new Error('CROSS_TENANT_ACCESS_DENIED');
+        }
+        if (String(cData.status || 'active') !== 'active') {
+          throw new Error('CUSTOMER_BLOCKED');
+        }
+        customerName = String(cData.fullName || '');
+        prevDebt = roundTND(Number(cData.currentDebt || 0));
+        const creditLimit = roundTND(Number(cData.creditLimit || 0));
+        nextDebt = roundTND(prevDebt + totalAmount);
+        if (nextDebt > creditLimit + 0.0005) {
+          throw new Error('CREDIT_LIMIT_EXCEEDED');
+        }
+        prevTotalCreditSales = roundTND(Number(cData.totalCreditSales || 0));
+      }
 
       // 3. Write order
       tx.set(orderRef, {
@@ -723,12 +814,15 @@ export async function createOrderTransaction(
         totalAmount,
         totalCost: orderTotalCost,
         isOfflineOrder: false,
-        paymentMethod: 'cash',
+        paymentMethod,
+        ...(paymentMethod === 'credit'
+          ? {customerId, customerName}
+          : {}),
         note: note.trim().slice(0, 300),
         status: 'completed',
         workerUid: worker.uid,
-        workerUsername: worker.username,
-        shiftId: worker.shiftId || '',
+        workerUsername: liveUsername,
+        shiftId: liveShiftId,
         cancelReason: '',
         cancelledByUid: '',
         createdAt: now,
@@ -758,14 +852,51 @@ export async function createOrderTransaction(
         const sData = summarySnap.data();
         const prevSales = Number(sData.totalSales || 0);
         const prevCost = Number(sData.totalCost || 0);
-        tx.update(summaryRef, {
-          completedOrdersCount: Number(sData.completedOrdersCount || 0) + 1,
-          totalSales: Math.max(prevSales, roundTND(prevSales + totalAmount)),
-          totalCost: Math.max(prevCost, roundTND(prevCost + orderTotalCost)),
-          totalItemsSold: Number(sData.totalItemsSold || 0) + orderTotalItemsSold,
-          lastOrderId: orderRef.id,
-          updatedAt: now,
-        });
+        const nextCompletedCount =
+          Math.max(0, Math.round(Number(sData.completedOrdersCount || 0))) + 1;
+        const nextTotalSales = Math.max(prevSales, roundTND(prevSales + totalAmount));
+        const nextTotalCost = Math.max(prevCost, roundTND(prevCost + orderTotalCost));
+        const nextItemsSold =
+          Math.max(0, Math.round(Number(sData.totalItemsSold || 0))) +
+          Math.round(orderTotalItemsSold);
+        const hasAllSummaryFields =
+          typeof sData.id === 'string' &&
+          typeof sData.cafeId === 'string' &&
+          typeof sData.dateKey === 'string' &&
+          typeof sData.monthKey === 'string' &&
+          typeof sData.cancelledOrdersCount === 'number' &&
+          typeof sData.cancelledAmount === 'number';
+
+        if (hasAllSummaryFields) {
+          tx.update(summaryRef, {
+            completedOrdersCount: nextCompletedCount,
+            totalSales: nextTotalSales,
+            totalCost: nextTotalCost,
+            totalItemsSold: nextItemsSold,
+            lastOrderId: orderRef.id,
+            updatedAt: now,
+          });
+        } else {
+          tx.set(summaryRef, {
+            id: `${cafeId}_${dateKey}`,
+            cafeId,
+            dateKey,
+            monthKey,
+            completedOrdersCount: nextCompletedCount,
+            cancelledOrdersCount: Math.max(
+              0,
+              Math.round(Number(sData.cancelledOrdersCount || 0))
+            ),
+            totalSales: nextTotalSales,
+            cancelledAmount: roundTND(
+              Math.max(0, Number(sData.cancelledAmount || 0))
+            ),
+            totalCost: nextTotalCost,
+            totalItemsSold: nextItemsSold,
+            lastOrderId: orderRef.id,
+            updatedAt: now,
+          });
+        }
       } else {
         tx.set(summaryRef, {
           id: `${cafeId}_${dateKey}`,
@@ -777,7 +908,7 @@ export async function createOrderTransaction(
           totalSales: totalAmount,
           cancelledAmount: 0,
           totalCost: orderTotalCost,
-          totalItemsSold: orderTotalItemsSold,
+          totalItemsSold: Math.round(orderTotalItemsSold),
           lastOrderId: orderRef.id,
           updatedAt: now,
         });
@@ -796,7 +927,7 @@ export async function createOrderTransaction(
           throw new Error('CROSS_TENANT_ACCESS_DENIED');
         }
         const invUnit = (invData.unit as InventoryUnit) || 'piece';
-        const invName = String(invData.name || '');
+        const invName = String(invData.name || '').trim().slice(0, 100) || 'Item';
         const currentQty = Number(invData.currentQty || 0);
 
         const demands = demandByItem.get(itemId) || [];
@@ -808,6 +939,7 @@ export async function createOrderTransaction(
         if (totalDeduct <= 0) continue;
 
         const nextQty = roundQty(currentQty - totalDeduct);
+        if (!(nextQty < currentQty)) continue;
         if (nextQty < 0) {
           negativeStockItems.push(invName);
         }
@@ -827,7 +959,7 @@ export async function createOrderTransaction(
           orderId: orderRef.id,
           movementDate: dateKey,
           performedByUid: worker.uid,
-          performedByUsername: worker.username,
+          performedByUsername: liveUsername,
           createdAt: now,
         });
 
@@ -838,16 +970,63 @@ export async function createOrderTransaction(
         });
       }
 
+      // 7. Update customer debt balance & write immutable ledger entry for credit orders
+      if (paymentMethod === 'credit' && customerRef) {
+        const customerTxRef = doc(collection(db, 'customerTransactions'));
+        tx.set(customerTxRef, {
+          id: customerTxRef.id,
+          cafeId,
+          customerId,
+          customerName,
+          type: 'credit_sale',
+          amount: totalAmount,
+          signedDelta: totalAmount,
+          balanceAfter: nextDebt,
+          orderId: orderRef.id,
+          orderNumber: nextSeq,
+          note: note.trim().slice(0, 300),
+          dateKey,
+          performedByUid: worker.uid,
+          performedByUsername: liveUsername,
+          createdAt: now,
+        });
+
+        tx.update(customerRef, {
+          currentDebt: nextDebt,
+          totalCreditSales: roundTND(prevTotalCreditSales + totalAmount),
+          lastTxId: customerTxRef.id,
+          lastTransactionAt: now,
+          updatedAt: now,
+        });
+      }
+
       return {
         orderId: orderRef.id,
         orderNumber: nextSeq,
         totalAmount,
         negativeStockItems,
         isOfflineOrder: false,
+        paymentMethod,
+        customerName: paymentMethod === 'credit' ? customerName : undefined,
       };
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('CREDIT_') ||
+        error.message.startsWith('CUSTOMER_') ||
+        error.message.startsWith('PRODUCT_') ||
+        error.message.startsWith('ORDER_SPLIT_') ||
+        error.message === 'MISSING_CAFE_ID' ||
+        error.message === 'CROSS_TENANT_ACCESS_DENIED' ||
+        error.message === 'INVALID_CART_SIZE')
+    ) {
+      throw error;
+    }
     if (isOfflineNetworkError(error)) {
+      if (paymentMethod === 'credit') {
+        throw new Error('CREDIT_REQUIRES_ONLINE');
+      }
       return createOfflineOrderBatch(worker, cartEntries, note);
     }
     handleFirestoreError(error, OperationType.WRITE, `orders/${orderRef.id}`);
@@ -1011,13 +1190,23 @@ export async function reviewCancelRequest(
         throw new Error('INVALID_CANCELLATION_STATE');
       }
 
-      const orderDateKey = String(orderSnap.data().dateKey || getTodayDateKey());
-      const orderTotalAmount = Number(orderSnap.data().totalAmount || 0);
+      const orderData = orderSnap.data();
+      const orderDateKey = String(orderData.dateKey || getTodayDateKey());
+      const orderTotalAmount = Number(orderData.totalAmount || 0);
+      const orderPaymentMethod = String(orderData.paymentMethod || 'cash');
+      const orderCustomerId = String(orderData.customerId || '');
       const summaryRef = getSummaryDocRef(cafeId, orderDateKey);
-      const summarySnap = await tx.get(summaryRef);
+      const customerRef =
+        orderPaymentMethod === 'credit' && orderCustomerId
+          ? doc(db, 'customers', orderCustomerId)
+          : null;
+      const [summarySnap, customerSnap] = await Promise.all([
+        tx.get(summaryRef),
+        customerRef ? tx.get(customerRef) : Promise.resolve(null),
+      ]);
 
-      const orderItems = Array.isArray(orderSnap.data().items)
-        ? (orderSnap.data().items as OrderItem[])
+      const orderItems = Array.isArray(orderData.items)
+        ? (orderData.items as OrderItem[])
         : [];
       const productSnaps = await Promise.all(
         orderItems.map((it) => tx.get(doc(db, 'products', it.productId)))
@@ -1079,12 +1268,12 @@ export async function reviewCancelRequest(
       if (summarySnap.exists()) {
         const sData = summarySnap.data();
         tx.update(summaryRef, {
-          completedOrdersCount: Math.max(0, Number(sData.completedOrdersCount || 0) - 1),
-          cancelledOrdersCount: Number(sData.cancelledOrdersCount || 0) + 1,
+          completedOrdersCount: Math.max(0, Math.round(Number(sData.completedOrdersCount || 0)) - 1),
+          cancelledOrdersCount: Math.max(0, Math.round(Number(sData.cancelledOrdersCount || 0))) + 1,
           totalSales: roundTND(Math.max(0, Number(sData.totalSales || 0) - orderTotalAmount)),
           cancelledAmount: roundTND(Number(sData.cancelledAmount || 0) + orderTotalAmount),
           totalCost: roundTND(Math.max(0, Number(sData.totalCost || 0) - cancelledCogs)),
-          totalItemsSold: Math.max(0, Number(sData.totalItemsSold || 0) - cancelledItemsCount),
+          totalItemsSold: Math.max(0, Math.round(Number(sData.totalItemsSold || 0)) - Math.round(cancelledItemsCount)),
           updatedAt: now,
         });
       }
@@ -1097,7 +1286,7 @@ export async function reviewCancelRequest(
 
           const invData = invSnap.data();
           const invUnit = (invData.unit as InventoryUnit) || 'piece';
-          const invName = String(invData.name || '');
+          const invName = String(invData.name || '').trim().slice(0, 100) || 'Item';
           const currentQty = Number(invData.currentQty || 0);
 
           const itemsToReturn = restoreByItem.get(itemId) || [];
@@ -1130,6 +1319,48 @@ export async function reviewCancelRequest(
           tx.update(doc(db, 'inventory', itemId), {
             currentQty: roundQty(currentQty + totalRestore),
             lastMovementId: moveRef.id,
+            updatedAt: now,
+          });
+        }
+      }
+
+      if (
+        customerRef &&
+        customerSnap &&
+        customerSnap.exists() &&
+        String(customerSnap.data().cafeId || '') === cafeId
+      ) {
+        const cData = customerSnap.data();
+        const prevDebt = roundTND(Number(cData.currentDebt || 0));
+        const debtReduction = roundTND(Math.min(prevDebt, orderTotalAmount));
+        const nextDebt = roundTND(Math.max(0, prevDebt - debtReduction));
+        const nextCreditSales = roundTND(
+          Math.max(0, Number(cData.totalCreditSales || 0) - orderTotalAmount)
+        );
+        if (debtReduction > 0) {
+          const cancelTxRef = doc(collection(db, 'customerTransactions'));
+          tx.set(cancelTxRef, {
+            id: cancelTxRef.id,
+            cafeId,
+            customerId: orderCustomerId,
+            customerName: String(cData.fullName || ''),
+            type: 'credit_cancel',
+            amount: debtReduction,
+            signedDelta: -debtReduction,
+            balanceAfter: nextDebt,
+            orderId: cancelReq.orderId,
+            orderNumber: cancelReq.orderNumber,
+            note: cancelReq.reason.trim().slice(0, 300),
+            dateKey,
+            performedByUid: adminUser.uid,
+            performedByUsername: adminUser.username,
+            createdAt: now,
+          });
+          tx.update(customerRef, {
+            currentDebt: nextDebt,
+            totalCreditSales: nextCreditSales,
+            lastTxId: cancelTxRef.id,
+            lastTransactionAt: now,
             updatedAt: now,
           });
         }
@@ -1171,6 +1402,17 @@ export async function reviewCancelRequest(
       );
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      [
+        'ORDER_OR_REQUEST_NOT_FOUND',
+        'CROSS_TENANT_ACCESS_DENIED',
+        'INVALID_CANCELLATION_STATE',
+        'MISSING_CAFE_ID',
+      ].includes(error.message)
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `cancelRequests/${cancelReq.id}`);
   }
 }
@@ -1197,13 +1439,23 @@ export async function directCancelOrder(
       }
       if (orderSnap.data().status !== 'completed') throw new Error('ALREADY_CANCELLED');
 
-      const orderDateKey = String(orderSnap.data().dateKey || getTodayDateKey());
-      const orderTotalAmount = Number(orderSnap.data().totalAmount || 0);
+      const orderData = orderSnap.data();
+      const orderDateKey = String(orderData.dateKey || getTodayDateKey());
+      const orderTotalAmount = Number(orderData.totalAmount || 0);
+      const orderPaymentMethod = String(orderData.paymentMethod || 'cash');
+      const orderCustomerId = String(orderData.customerId || '');
       const summaryRef = getSummaryDocRef(cafeId, orderDateKey);
-      const summarySnap = await tx.get(summaryRef);
+      const customerRef =
+        orderPaymentMethod === 'credit' && orderCustomerId
+          ? doc(db, 'customers', orderCustomerId)
+          : null;
+      const [summarySnap, customerSnap] = await Promise.all([
+        tx.get(summaryRef),
+        customerRef ? tx.get(customerRef) : Promise.resolve(null),
+      ]);
 
-      const orderItems = Array.isArray(orderSnap.data().items)
-        ? (orderSnap.data().items as OrderItem[])
+      const orderItems = Array.isArray(orderData.items)
+        ? (orderData.items as OrderItem[])
         : [];
       const productSnaps = await Promise.all(
         orderItems.map((it) => tx.get(doc(db, 'products', it.productId)))
@@ -1258,12 +1510,12 @@ export async function directCancelOrder(
       if (summarySnap.exists()) {
         const sData = summarySnap.data();
         tx.update(summaryRef, {
-          completedOrdersCount: Math.max(0, Number(sData.completedOrdersCount || 0) - 1),
-          cancelledOrdersCount: Number(sData.cancelledOrdersCount || 0) + 1,
+          completedOrdersCount: Math.max(0, Math.round(Number(sData.completedOrdersCount || 0)) - 1),
+          cancelledOrdersCount: Math.max(0, Math.round(Number(sData.cancelledOrdersCount || 0))) + 1,
           totalSales: roundTND(Math.max(0, Number(sData.totalSales || 0) - orderTotalAmount)),
           cancelledAmount: roundTND(Number(sData.cancelledAmount || 0) + orderTotalAmount),
           totalCost: roundTND(Math.max(0, Number(sData.totalCost || 0) - cancelledCogs)),
-          totalItemsSold: Math.max(0, Number(sData.totalItemsSold || 0) - cancelledItemsCount),
+          totalItemsSold: Math.max(0, Math.round(Number(sData.totalItemsSold || 0)) - Math.round(cancelledItemsCount)),
           updatedAt: now,
         });
       }
@@ -1276,7 +1528,7 @@ export async function directCancelOrder(
 
           const invData = invSnap.data();
           const invUnit = (invData.unit as InventoryUnit) || 'piece';
-          const invName = String(invData.name || '');
+          const invName = String(invData.name || '').trim().slice(0, 100) || 'Item';
           const currentQty = Number(invData.currentQty || 0);
 
           const itemsToReturn = restoreByItem.get(itemId) || [];
@@ -1314,6 +1566,48 @@ export async function directCancelOrder(
         }
       }
 
+      if (
+        customerRef &&
+        customerSnap &&
+        customerSnap.exists() &&
+        String(customerSnap.data().cafeId || '') === cafeId
+      ) {
+        const cData = customerSnap.data();
+        const prevDebt = roundTND(Number(cData.currentDebt || 0));
+        const debtReduction = roundTND(Math.min(prevDebt, orderTotalAmount));
+        const nextDebt = roundTND(Math.max(0, prevDebt - debtReduction));
+        const nextCreditSales = roundTND(
+          Math.max(0, Number(cData.totalCreditSales || 0) - orderTotalAmount)
+        );
+        if (debtReduction > 0) {
+          const cancelTxRef = doc(collection(db, 'customerTransactions'));
+          tx.set(cancelTxRef, {
+            id: cancelTxRef.id,
+            cafeId,
+            customerId: orderCustomerId,
+            customerName: String(cData.fullName || ''),
+            type: 'credit_cancel',
+            amount: debtReduction,
+            signedDelta: -debtReduction,
+            balanceAfter: nextDebt,
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            note: cleanReason,
+            dateKey,
+            performedByUid: adminUser.uid,
+            performedByUsername: adminUser.username,
+            createdAt: now,
+          });
+          tx.update(customerRef, {
+            currentDebt: nextDebt,
+            totalCreditSales: nextCreditSales,
+            lastTxId: cancelTxRef.id,
+            lastTransactionAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+
       tx.set(
         auditRef,
         buildAuditPayload({
@@ -1331,6 +1625,17 @@ export async function directCancelOrder(
       );
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      [
+        'ORDER_NOT_FOUND',
+        'CROSS_TENANT_ACCESS_DENIED',
+        'ALREADY_CANCELLED',
+        'MISSING_CAFE_ID',
+      ].includes(error.message)
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
   }
 }

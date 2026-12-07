@@ -7,7 +7,7 @@ import {
   UpdateWorkerInput,
   UserAccount,
 } from '../types/models';
-import {mapAuthError} from '../utils/authErrors';
+import {mapAppError} from '../utils/authErrors';
 import {isValidUsername} from '../utils/formatters';
 import {BottomSheet} from './BottomSheet';
 
@@ -113,7 +113,7 @@ export const WorkerFormSheet: React.FC<WorkerFormSheetProps> = ({
       }
       onClose();
     } catch (err) {
-      setError(mapAuthError(err, t));
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

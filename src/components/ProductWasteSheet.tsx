@@ -6,6 +6,7 @@ import {
   recordProductConsumptionWaste,
 } from '../services/inventoryService';
 import {InventoryItem, InventoryUnit, Product} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {convertUnit, formatQty, roundQty} from '../utils/units';
 import {BottomSheet} from './BottomSheet';
@@ -99,8 +100,8 @@ export const ProductWasteSheet: React.FC<ProductWasteSheetProps> = ({
       });
       onRecorded();
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

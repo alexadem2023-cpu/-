@@ -3,6 +3,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {fetchAuditLogsPage} from '../services/auditService';
 import {AuditLogEntry} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime} from '../utils/formatters';
 
 export const AuditLogPage: React.FC = () => {
@@ -15,6 +16,7 @@ export const AuditLogPage: React.FC = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [cursor, setCursor] = useState<unknown | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadFirstPage = useCallback(async () => {
     if (!cafeId) {
@@ -24,6 +26,7 @@ export const AuditLogPage: React.FC = () => {
       return;
     }
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await fetchAuditLogsPage({
         cafeId,
@@ -33,10 +36,12 @@ export const AuditLogPage: React.FC = () => {
       setLogs(res.items);
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoading(false);
     }
-  }, [cafeId]);
+  }, [cafeId, t]);
 
   useEffect(() => {
     void loadFirstPage();
@@ -45,6 +50,7 @@ export const AuditLogPage: React.FC = () => {
   const handleLoadMore = async () => {
     if (!cafeId || !hasMore || loadingMore) return;
     setLoadingMore(true);
+    setErrorMsg(null);
     try {
       const res = await fetchAuditLogsPage({
         cafeId,
@@ -57,6 +63,8 @@ export const AuditLogPage: React.FC = () => {
       });
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingMore(false);
     }
@@ -72,6 +80,15 @@ export const AuditLogPage: React.FC = () => {
           {t.audit.subtitle}
         </p>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {loading ? (
         <div className="py-12 text-center text-sm text-stone-500 dark:text-stone-400">

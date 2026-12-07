@@ -1,10 +1,12 @@
 import {
   AlertTriangle,
+  ArrowRight,
   Banknote,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   Coffee,
+  CreditCard,
   Fingerprint,
   Home,
   Moon,
@@ -26,6 +28,7 @@ import {useSettings} from '../contexts/SettingsContext';
 import {useAdvances} from '../hooks/useAdvances';
 import {useCafeSettings} from '../hooks/useCafeSettings';
 import {useWorkerCancelRequests} from '../hooks/useCancelRequests';
+import {useCustomers, useCustomerTransactions} from '../hooks/useCustomers';
 import {useInventory} from '../hooks/useInventory';
 import {useNotifications} from '../hooks/useNotifications';
 import {useWorkerShiftOrdersToday} from '../hooks/useOrders';
@@ -35,12 +38,21 @@ import {useWorkerTodayShiftClosing} from '../hooks/useShiftClosings';
 import {useWorkerAssignedShift} from '../hooks/useShifts';
 import {useWifiStatus} from '../hooks/useWifiStatus';
 import {NotificationTargetTab} from '../types/models';
+import {roundTND} from '../utils/units';
+import {CustomersDebtPage} from './CustomersDebtPage';
 import {WorkerAttendancePage} from './WorkerAttendancePage';
 import {WorkerPayrollPage} from './WorkerPayrollPage';
 import {WorkerPOSPage} from './WorkerPOSPage';
 import {WorkerShiftOrdersPage} from './WorkerShiftOrdersPage';
 
-type WorkerTab = 'pos' | 'orders' | 'attendance' | 'payroll' | 'home' | 'settings';
+type WorkerTab =
+  | 'pos'
+  | 'orders'
+  | 'customers'
+  | 'attendance'
+  | 'payroll'
+  | 'home'
+  | 'settings';
 
 export const WorkerHomePage: React.FC = () => {
   const {t, formatCurrency, theme, toggleTheme} = useSettings();
@@ -84,6 +96,11 @@ export const WorkerHomePage: React.FC = () => {
     enabled,
   });
   const {todayClosing} = useWorkerTodayShiftClosing(user, enabled);
+  const {customers, loading: customersLoading} = useCustomers(user?.cafeId, enabled);
+  const {transactions: customerTransactions} = useCustomerTransactions(
+    user?.cafeId,
+    enabled
+  );
 
   const [tab, setTab] = useState<WorkerTab>('pos');
   const [closingModalOpen, setClosingModalOpen] = useState(false);
@@ -94,6 +111,18 @@ export const WorkerHomePage: React.FC = () => {
     () => inventoryItems.filter((it) => it.currentQty <= it.minThreshold).length,
     [inventoryItems]
   );
+
+  const {totalCustomerDebts, indebtedCustomersCount} = useMemo(() => {
+    let sum = 0;
+    let count = 0;
+    for (const c of customers) {
+      if (c.currentDebt > 0.001) {
+        sum = roundTND(sum + c.currentDebt);
+        count += 1;
+      }
+    }
+    return {totalCustomerDebts: sum, indebtedCustomersCount: count};
+  }, [customers]);
 
   const handleNotificationNavigate = (target: NotificationTargetTab) => {
     if (target === 'orders' || target === 'cancellations') {
@@ -146,6 +175,9 @@ export const WorkerHomePage: React.FC = () => {
             products={products}
             categories={categories}
             inventoryItems={inventoryItems}
+            customers={customers}
+            cafeSettings={cafeSettings}
+            onOpenCustomers={() => setTab('customers')}
             loading={productsLoading}
             error={posSyncError}
           />
@@ -160,6 +192,25 @@ export const WorkerHomePage: React.FC = () => {
             cafeSettings={cafeSettings}
             todayClosing={todayClosing}
           />
+        )}
+
+        {tab === 'customers' && (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setTab('pos')}
+              className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-semibold text-stone-700 dark:text-stone-300"
+            >
+              <ArrowRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180 shrink-0" />
+              <span>{t.common.back}</span>
+            </button>
+            <CustomersDebtPage
+              customers={customers}
+              transactions={customerTransactions}
+              cafeSettings={cafeSettings}
+              loading={customersLoading}
+            />
+          </div>
         )}
 
         {tab === 'attendance' && (
@@ -266,7 +317,7 @@ export const WorkerHomePage: React.FC = () => {
                 <span>{t.workerHome.cafePolicyTitle}</span>
                 <div className="flex items-center gap-3">
                   <span className="font-medium text-stone-800 dark:text-stone-200">
-                    {t.paymentCashOnly}
+                    {t.pos.payCashOption} / {t.pos.payCreditOption}
                   </span>
                   <button
                     type="button"
@@ -351,6 +402,31 @@ export const WorkerHomePage: React.FC = () => {
                   )}
                 </div>
               )}
+            </section>
+
+            {/* Customer Debts & Credit Card */}
+            <section className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-stone-900 dark:text-stone-100">
+                  <CreditCard className="w-4 h-4 text-amber-700 dark:text-amber-500" />
+                  <span>{t.nav.customers}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('customers')}
+                  className="text-xs font-semibold text-[#3B2314] dark:text-amber-400 hover:underline"
+                >
+                  {t.customers.workerManageAction}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-bold font-mono-tabular text-stone-900 dark:text-stone-100">
+                  {formatCurrency(totalCustomerDebts)}
+                </p>
+                <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 font-mono-tabular">
+                  {indebtedCustomersCount} {t.dashboard.indebtedCustomersCount}
+                </span>
+              </div>
             </section>
           </div>
         )}

@@ -36,6 +36,7 @@ import {
   getOpenHoursElapsed,
   isForgotCheckout,
 } from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 import {getTodayDateKey} from '../utils/units';
 
 interface AttendancePageProps {
@@ -92,6 +93,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   const [loadingMoreDaily, setLoadingMoreDaily] = useState(false);
   const [hasMoreDaily, setHasMoreDaily] = useState(false);
   const [dailyCursor, setDailyCursor] = useState<unknown | null>(null);
+  const [fetchErrorMsg, setFetchErrorMsg] = useState<string | null>(null);
 
   const loadDailyFirstPage = useCallback(async () => {
     if (!cafeId) {
@@ -101,6 +103,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       return;
     }
     setLoadingDaily(true);
+    setFetchErrorMsg(null);
     try {
       const res = await fetchAttendancePage({
         cafeId,
@@ -113,13 +116,14 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       setPagedDaily(res.items);
       setHasMoreDaily(res.hasMore);
       setDailyCursor(res.lastDoc);
-    } catch {
+    } catch (err) {
       setPagedDaily([]);
       setHasMoreDaily(false);
+      setFetchErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingDaily(false);
     }
-  }, [cafeId, filterDate, filterWorkerUid, filterShiftId]);
+  }, [cafeId, filterDate, filterWorkerUid, filterShiftId, t]);
 
   useEffect(() => {
     if (subTab === 'daily' && !isLiveMonthFilter) {
@@ -130,6 +134,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   const handleLoadMoreDaily = async () => {
     if (!cafeId || !hasMoreDaily || loadingMoreDaily) return;
     setLoadingMoreDaily(true);
+    setFetchErrorMsg(null);
     try {
       const res = await fetchAttendancePage({
         cafeId,
@@ -145,8 +150,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       });
       setHasMoreDaily(res.hasMore);
       setDailyCursor(res.lastDoc);
-    } catch {
+    } catch (err) {
       setHasMoreDaily(false);
+      setFetchErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingMoreDaily(false);
     }
@@ -159,12 +165,16 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
     if (!cafeId || subTab !== 'monthly' || filterMonth === currentMonthKey) return;
     let cancelled = false;
     setLoadingMonthSummary(true);
+    setFetchErrorMsg(null);
     void fetchAttendanceByMonth(cafeId, filterMonth)
       .then((list) => {
         if (!cancelled) setHistoricalMonthRecords(list);
       })
-      .catch(() => {
-        if (!cancelled) setHistoricalMonthRecords([]);
+      .catch((err) => {
+        if (!cancelled) {
+          setHistoricalMonthRecords([]);
+          setFetchErrorMsg(mapAppError(err, t));
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingMonthSummary(false);
@@ -172,7 +182,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [subTab, filterMonth, currentMonthKey, cafeId]);
+  }, [subTab, filterMonth, currentMonthKey, cafeId, t]);
 
   const workerAccounts = useMemo(
     () => workers.filter((w) => w.role === 'worker'),
@@ -291,8 +301,8 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
       if (!isLiveMonthFilter) {
         await loadDailyFirstPage();
       }
-    } catch {
-      setDeleteError(t.auth.errors.unknown);
+    } catch (err) {
+      setDeleteError(mapAppError(err, t));
     } finally {
       setDeleting(false);
     }
@@ -343,6 +353,15 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
         >
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{t.attendance.syncPermissionError}</span>
+        </div>
+      )}
+
+      {fetchErrorMsg && !error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300"
+        >
+          {fetchErrorMsg}
         </div>
       )}
 

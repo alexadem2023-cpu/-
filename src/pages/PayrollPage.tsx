@@ -36,6 +36,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {getCurrentMonthKey} from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime} from '../utils/formatters';
 import {recomputePayrollFields} from '../utils/payroll';
 import {getTodayDateKey, roundTND} from '../utils/units';
@@ -109,10 +110,12 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       ]);
       setHistoricalSlips(mSlips);
       setHistoricalAttendance(mAtt);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingHistorical(false);
     }
-  }, [isCurrentMonth, cafeId, monthKey]);
+  }, [isCurrentMonth, cafeId, monthKey, t]);
 
   useEffect(() => {
     void loadHistoricalMonth();
@@ -206,8 +209,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       });
       await loadHistoricalMonth();
       showToast(t.payroll.draftsGeneratedSuccess);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setGenerating(false);
     }
@@ -221,8 +224,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       await seedPayrollDemoData({adminUser, workers, monthKey});
       await loadHistoricalMonth();
       showToast(t.payroll.seedDemoDone);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setSeeding(false);
     }
@@ -268,8 +271,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       });
       await loadHistoricalMonth();
       showToast(t.payroll.draftSavedSuccess);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setBusySlipAction(false);
     }
@@ -292,8 +295,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       await approvePayrollSlip(adminUser, selectedSlip);
       await loadHistoricalMonth();
       showToast(t.payroll.approvedSuccess);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setBusySlipAction(false);
     }
@@ -307,8 +310,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       await unapprovePayrollSlip(adminUser, selectedSlip);
       await loadHistoricalMonth();
       showToast(t.payroll.unapprovedSuccess);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setBusySlipAction(false);
     }
@@ -322,8 +325,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       await payPayrollSlip(adminUser, selectedSlip);
       await loadHistoricalMonth();
       showToast(t.payroll.paidSuccess);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setBusySlipAction(false);
     }
@@ -344,8 +347,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       setCancelReason('');
       await loadHistoricalMonth();
       showToast(t.payroll.paymentCancelledSuccess);
-    } catch {
-      setCancelError(t.auth.errors.unknown);
+    } catch (err) {
+      setCancelError(mapAppError(err, t));
     } finally {
       setBusySlipAction(false);
     }
@@ -555,6 +558,14 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({
       >
         {selectedSlip && (
           <div className="space-y-4">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
+              >
+                {errorMsg}
+              </div>
+            )}
             {/* Status & Previous Cancel Note */}
             <div className="flex items-center justify-between gap-2 rounded-xl bg-stone-50 dark:bg-stone-800 px-3.5 py-2.5 text-xs">
               <span className="font-semibold text-stone-700 dark:text-stone-300">

@@ -17,6 +17,7 @@ import {
 } from '../services/advanceService';
 import {CashAdvance, UserAccount} from '../types/models';
 import {getCurrentMonthKey} from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 import {getTodayDateKey, roundTND} from '../utils/units';
 
 interface AdvancesPageProps {
@@ -139,8 +140,8 @@ export const AdvancesPage: React.FC<AdvancesPageProps> = ({
       });
       setCreateOpen(false);
       showToast(t.advances.createdSuccess);
-    } catch {
-      setFormError(t.auth.errors.unknown);
+    } catch (err) {
+      setFormError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }
@@ -164,8 +165,8 @@ export const AdvancesPage: React.FC<AdvancesPageProps> = ({
       await updateAdvanceInstallment(adminUser, editTarget, amt, actionReason);
       setEditTarget(null);
       showToast(t.advances.installmentUpdatedSuccess);
-    } catch {
-      setActionError(t.auth.errors.unknown);
+    } catch (err) {
+      setActionError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }
@@ -188,8 +189,8 @@ export const AdvancesPage: React.FC<AdvancesPageProps> = ({
       await deferAdvanceMonth(adminUser, deferTarget, deferMonthInput, actionReason);
       setDeferTarget(null);
       showToast(t.advances.monthDeferredSuccess);
-    } catch {
-      setActionError(t.auth.errors.unknown);
+    } catch (err) {
+      setActionError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }
@@ -208,8 +209,8 @@ export const AdvancesPage: React.FC<AdvancesPageProps> = ({
       await closeAdvance(adminUser, closeTarget, actionReason);
       setCloseTarget(null);
       showToast(t.advances.closedSuccess);
-    } catch {
-      setActionError(t.auth.errors.unknown);
+    } catch (err) {
+      setActionError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

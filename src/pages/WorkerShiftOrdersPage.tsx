@@ -70,7 +70,7 @@ export const WorkerShiftOrdersPage: React.FC<WorkerShiftOrdersPageProps> = ({
             {t.pos.todayShiftOrdersTitle}
           </h1>
           <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-            {t.paymentCashOnly}
+            {t.pos.payCashOption} / {t.pos.payCreditOption}
           </p>
         </div>
 
@@ -143,6 +143,12 @@ export const WorkerShiftOrdersPage: React.FC<WorkerShiftOrdersPageProps> = ({
                       >
                         {isCancelled ? t.common.cancelled : t.common.completed}
                       </span>
+                      {order.paymentMethod === 'credit' && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                          {t.orders.creditBadge}
+                          {order.customerName ? ` · ${order.customerName}` : ''}
+                        </span>
+                      )}
                       {order.isOfflineOrder && (
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
                           {t.pos.offlineOrderBadge}

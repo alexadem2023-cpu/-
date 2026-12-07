@@ -34,6 +34,8 @@ export function createDefaultCafeSettings(cafeId: string = ''): CafeAttendanceSe
     latePenaltyPerMinute: 0.05,
     absencePenaltyPerDay: 25,
     shiftClosingDiffThreshold: 5,
+    defaultCustomerCreditLimit: 50,
+    maxCustomerCreditLimit: 0,
     updatedBy: '',
     updatedAt: null,
   };
@@ -87,6 +89,14 @@ export function mapCafeSettingsDoc(
       typeof data.shiftClosingDiffThreshold === 'number'
         ? Math.max(0, Math.min(10000, Number(data.shiftClosingDiffThreshold.toFixed(3))))
         : 5,
+    defaultCustomerCreditLimit:
+      typeof data.defaultCustomerCreditLimit === 'number'
+        ? Math.max(0, Math.min(1000000, Number(data.defaultCustomerCreditLimit.toFixed(3))))
+        : 50,
+    maxCustomerCreditLimit:
+      typeof data.maxCustomerCreditLimit === 'number'
+        ? Math.max(0, Math.min(1000000, Number(data.maxCustomerCreditLimit.toFixed(3))))
+        : 0,
     updatedBy: String(data.updatedBy || ''),
     updatedAt: toDate(data.updatedAt),
   };
@@ -159,6 +169,15 @@ export async function saveCafeSettings(
     Math.min(10000, Number((Number(input.shiftClosingDiffThreshold ?? 5) || 0).toFixed(3)))
   );
 
+  const defaultCustomerCreditLimit = Math.max(
+    0,
+    Math.min(1000000, Number((Number(input.defaultCustomerCreditLimit ?? 50) || 0).toFixed(3)))
+  );
+  const maxCustomerCreditLimit = Math.max(
+    0,
+    Math.min(1000000, Number((Number(input.maxCustomerCreditLimit ?? 0) || 0).toFixed(3)))
+  );
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'cafeSettings', cafeId), {
     cafeId,
@@ -170,6 +189,8 @@ export async function saveCafeSettings(
     latePenaltyPerMinute,
     absencePenaltyPerDay,
     shiftClosingDiffThreshold,
+    defaultCustomerCreditLimit,
+    maxCustomerCreditLimit,
     updatedBy: adminUser.uid,
     updatedAt: serverTimestamp(),
   });

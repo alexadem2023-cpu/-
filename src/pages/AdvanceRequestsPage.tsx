@@ -5,6 +5,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {reviewAdvanceRequest} from '../services/advanceService';
 import {AdvanceRequest} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime} from '../utils/formatters';
 
 interface AdvanceRequestsPageProps {
@@ -63,8 +64,8 @@ export const AdvanceRequestsPage: React.FC<AdvanceRequestsPageProps> = ({
       );
       setReviewTarget(null);
       setReviewNote('');
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }
@@ -175,6 +176,7 @@ export const AdvanceRequestsPage: React.FC<AdvanceRequestsPageProps> = ({
                       type="button"
                       onClick={() => {
                         setReviewNote('');
+                        setErrorMsg(null);
                         setReviewTarget({request: req, decision: 'approved'});
                       }}
                       className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
@@ -186,6 +188,7 @@ export const AdvanceRequestsPage: React.FC<AdvanceRequestsPageProps> = ({
                       type="button"
                       onClick={() => {
                         setReviewNote('');
+                        setErrorMsg(null);
                         setReviewTarget({request: req, decision: 'rejected'});
                       }}
                       className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 transition-colors"
@@ -216,6 +219,12 @@ export const AdvanceRequestsPage: React.FC<AdvanceRequestsPageProps> = ({
               ? t.advanceRequests.approveDesc
               : t.advanceRequests.rejectDesc}
           </p>
+
+          {errorMsg && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+              {errorMsg}
+            </div>
+          )}
 
           {reviewTarget && (
             <div className="rounded-xl bg-stone-50 dark:bg-stone-800 px-3.5 py-2.5 flex items-center justify-between text-xs">

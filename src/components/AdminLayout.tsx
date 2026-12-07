@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Clock,
   Coffee,
+  CreditCard,
   HandCoins,
   History,
   LayoutDashboard,
@@ -37,6 +38,7 @@ export type AdminTab =
   | 'products'
   | 'inventory'
   | 'orders'
+  | 'customers'
   | 'shiftClosings'
   | 'cancellations'
   | 'attendance'
@@ -59,6 +61,7 @@ interface AdminLayoutProps {
   forgotCheckoutCount?: number;
   pendingAdvanceRequestsCount?: number;
   flaggedShiftClosingsCount?: number;
+  indebtedCustomersCount?: number;
   notifications?: AppNotification[];
   unreadNotificationsCount?: number;
   children: React.ReactNode;
@@ -74,6 +77,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   forgotCheckoutCount = 0,
   pendingAdvanceRequestsCount = 0,
   flaggedShiftClosingsCount = 0,
+  indebtedCustomersCount = 0,
   notifications = [],
   unreadNotificationsCount = 0,
   children,
@@ -92,6 +96,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     {id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard},
     {id: 'pos', label: t.nav.salesPos, icon: ShoppingBag},
     {id: 'orders', label: t.nav.orders, icon: Receipt},
+    {
+      id: 'customers',
+      label: t.nav.customers,
+      icon: CreditCard,
+      badge: indebtedCustomersCount,
+    },
     {
       id: 'shiftClosings',
       label: t.nav.shiftClosings,

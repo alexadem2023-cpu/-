@@ -16,6 +16,7 @@ import {
   markNotificationRead,
 } from '../services/notificationService';
 import {AppNotification, NotificationTargetTab} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime} from '../utils/formatters';
 import {BottomSheet} from './BottomSheet';
 
@@ -34,14 +35,18 @@ export const NotificationsSheet: React.FC<NotificationsSheetProps> = ({
 }) => {
   const {t, language, formatCurrency} = useSettings();
   const [markingAll, setMarkingAll] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const handleMarkAll = async () => {
     if (unreadCount === 0 || markingAll) return;
+    setErrorMsg(null);
     setMarkingAll(true);
     try {
       await markAllNotificationsRead(notifications);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setMarkingAll(false);
     }
@@ -49,7 +54,9 @@ export const NotificationsSheet: React.FC<NotificationsSheetProps> = ({
 
   const handleNotificationClick = async (item: AppNotification) => {
     if (!item.isRead) {
-      void markNotificationRead(item.id);
+      void markNotificationRead(item.id).catch((err) => {
+        setErrorMsg(mapAppError(err, t));
+      });
     }
     onClose();
     if (onNavigateTab) {
@@ -148,6 +155,12 @@ export const NotificationsSheet: React.FC<NotificationsSheetProps> = ({
   return (
     <BottomSheet open={open} title={t.notifications.title} onClose={onClose}>
       <div className="space-y-3">
+        {errorMsg && (
+          <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
         {unreadCount > 0 && (
           <div className="flex items-center justify-between gap-2 pb-1">
             <span className="text-xs font-semibold text-stone-600 dark:text-stone-400">

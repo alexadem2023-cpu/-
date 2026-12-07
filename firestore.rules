@@ -79,14 +79,10 @@ service cloud.firestore {
     }
 
     function isCafeActive(cafeId) {
-      return (
-        cafeId == 'cafe_main'
-        && !exists(/databases/$(database)/documents/cafes/cafe_main)
-      ) || (
-        exists(/databases/$(database)/documents/cafes/$(cafeId))
-        && (!('status' in get(/databases/$(database)/documents/cafes/$(cafeId)).data)
+      return exists(/databases/$(database)/documents/cafes/$(cafeId))
+        ? (!('status' in get(/databases/$(database)/documents/cafes/$(cafeId)).data)
           || get(/databases/$(database)/documents/cafes/$(cafeId)).data.status == 'active')
-      );
+        : cafeId == 'cafe_main';
     }
 
     function isActiveUserInCafe(cafeId) {
@@ -377,23 +373,29 @@ service cloud.firestore {
     }
 
     function matchesCatalogData(prodData, item, targetCafeId) {
-      return prodData.isActive == true
+      return (!('isActive' in prodData) || prodData.isActive == true)
         && prodData.cafeId == targetCafeId
-        && math.abs(prodData.price - item.unitPrice) < 0.001
+        && (prodData.price is int || prodData.price is float)
+        && math.abs(prodData.price - item.unitPrice) < 0.002
         && 'costAtSale' in item
-        && math.abs(prodData.computedCost - item.costAtSale) < 0.001;
+        && (
+          !('computedCost' in prodData) || !(prodData.computedCost is int || prodData.computedCost is float)
+            ? item.costAtSale == 0
+            : math.abs(prodData.computedCost - item.costAtSale) < 0.002
+        );
     }
 
-    function isValidOrder(data, targetOrderId) {
+    function isValidOrderCore(data, targetOrderId) {
       return data.keys().hasAll([
           'id', 'cafeId', 'dateKey', 'orderNumber', 'items',
-          'totalAmount', 'paymentMethod', 'note', 'status',
+          'totalAmount', 'note', 'status',
           'workerUid', 'workerUsername', 'shiftId',
           'cancelReason', 'cancelledByUid', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'cafeId', 'dateKey', 'orderNumber', 'items',
-          'totalAmount', 'totalCost', 'isOfflineOrder', 'paymentMethod', 'note', 'status',
+          'totalAmount', 'totalCost', 'isOfflineOrder', 'paymentMethod',
+          'customerId', 'customerName', 'note', 'status',
           'workerUid', 'workerUsername', 'shiftId',
           'cancelReason', 'cancelledByUid', 'createdAt', 'updatedAt'
         ])
@@ -406,7 +408,19 @@ service cloud.firestore {
         && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 1000000
         && (!('totalCost' in data) || ((data.totalCost is int || data.totalCost is float) && data.totalCost >= 0 && data.totalCost <= 10000000))
         && (!('isOfflineOrder' in data) || data.isOfflineOrder is bool)
-        && data.paymentMethod == 'cash'
+        && (!('paymentMethod' in data) || (
+          data.paymentMethod in ['cash', 'credit']
+          && (!('customerId' in data) || (data.customerId is string && (data.customerId == '' || isValidId(data.customerId))))
+          && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 100))
+          && (
+            (data.paymentMethod == 'cash' && (!('customerId' in data) || data.customerId == ''))
+            || (
+              data.paymentMethod == 'credit'
+              && 'customerId' in data && isValidId(data.customerId)
+              && 'customerName' in data && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+            )
+          )
+        ))
         && data.note is string && data.note.size() <= 300
         && (data.status == 'completed' || data.status == 'cancelled')
         && isValidId(data.workerUid)
@@ -416,6 +430,11 @@ service cloud.firestore {
         && data.cancelledByUid is string && data.cancelledByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, targetOrderId) {
+      return isValidOrderCore(data, targetOrderId)
+        && 'paymentMethod' in data;
     }
 
     function orderItemsMatchCatalog(items, totalAmount, targetCafeId) {
@@ -484,7 +503,8 @@ service cloud.firestore {
           'cafeId', 'allowedNetworks', 'lateToleranceMinutes',
           'earlyLeaveToleranceMinutes', 'mockModeEnabled',
           'autoAttendanceDeductionEnabled', 'latePenaltyPerMinute', 'absencePenaltyPerDay',
-          'shiftClosingDiffThreshold', 'updatedBy', 'updatedAt'
+          'shiftClosingDiffThreshold', 'defaultCustomerCreditLimit', 'maxCustomerCreditLimit',
+          'updatedBy', 'updatedAt'
         ])
         && isValidCafeId(data.cafeId) && data.cafeId == targetCafeId
         && data.allowedNetworks is list && data.allowedNetworks.size() <= 10
@@ -505,6 +525,8 @@ service cloud.firestore {
         && (!('latePenaltyPerMinute' in data) || ((data.latePenaltyPerMinute is int || data.latePenaltyPerMinute is float) && data.latePenaltyPerMinute >= 0 && data.latePenaltyPerMinute <= 1000))
         && (!('absencePenaltyPerDay' in data) || ((data.absencePenaltyPerDay is int || data.absencePenaltyPerDay is float) && data.absencePenaltyPerDay >= 0 && data.absencePenaltyPerDay <= 5000))
         && (!('shiftClosingDiffThreshold' in data) || ((data.shiftClosingDiffThreshold is int || data.shiftClosingDiffThreshold is float) && data.shiftClosingDiffThreshold >= 0 && data.shiftClosingDiffThreshold <= 100000))
+        && (!('defaultCustomerCreditLimit' in data) || ((data.defaultCustomerCreditLimit is int || data.defaultCustomerCreditLimit is float) && data.defaultCustomerCreditLimit >= 0 && data.defaultCustomerCreditLimit <= 1000000))
+        && (!('maxCustomerCreditLimit' in data) || ((data.maxCustomerCreditLimit is int || data.maxCustomerCreditLimit is float) && data.maxCustomerCreditLimit >= 0 && data.maxCustomerCreditLimit <= 1000000))
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -798,7 +820,12 @@ service cloud.firestore {
         'TOGGLE_CAFE_STATUS',
         'CREATE_ADMIN_INVITE',
         'CANCEL_ADMIN_INVITE',
-        'CLAIM_ADMIN_INVITE'
+        'CLAIM_ADMIN_INVITE',
+        'CREATE_CUSTOMER',
+        'UPDATE_CUSTOMER',
+        'DELETE_CUSTOMER',
+        'CUSTOMER_DEBT_PAYMENT',
+        'UPDATE_CREDIT_SETTINGS'
       ];
     }
 
@@ -1019,9 +1046,20 @@ service cloud.firestore {
     }
 
     // --- Cross-Document & Relational Verification Helpers ---
+    function isValidPosOrderAnchor(orderId, targetCafeId) {
+      return isSignedIn()
+        && isValidId(orderId)
+        && !exists(/databases/$(database)/documents/orders/$(orderId))
+        && existsAfter(/databases/$(database)/documents/orders/$(orderId))
+        && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.cafeId == targetCafeId
+        && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.workerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.status == 'completed';
+    }
+
     function matchesSaleMovement(itemId, existingUnit, targetCafeId, qtyDiff, movData) {
       return movData.cafeId == targetCafeId
         && movData.type == 'sale'
+        && movData.orderId != ''
         && movData.performedByUid == request.auth.uid
         && movData.itemId == itemId
         && movData.unit == existingUnit
@@ -1042,8 +1080,14 @@ service cloud.firestore {
         && ord.workerUid == request.auth.uid
         && ord.dateKey == data.dateKey
         && ord.status == 'completed'
-        && math.abs(data.totalSales - (prev.totalSales + ord.totalAmount)) < 0.002
-        && math.abs((data.totalCost - prev.totalCost) - ord.totalCost) < 0.002;
+        && (!('totalSales' in prev) || !(prev.totalSales is int || prev.totalSales is float)
+          ? math.abs(data.totalSales - ord.totalAmount) < 0.002
+          : math.abs(data.totalSales - (prev.totalSales + ord.totalAmount)) < 0.002)
+        && (
+          !('totalCost' in prev) || !(prev.totalCost is int || prev.totalCost is float)
+            ? math.abs(data.totalCost - ord.totalCost) < 0.002
+            : math.abs((data.totalCost - prev.totalCost) - ord.totalCost) < 0.002
+        );
     }
 
     function matchesAttendanceShift(attData, shiftData) {
@@ -1070,6 +1114,100 @@ service cloud.firestore {
         && attData.cafeId == userData.cafeId
         && attData.shiftId == userData.shiftId
         && matchesAttendanceWifi(attData, settingsData);
+    }
+
+    // --- Phase 7 Validation Blueprints (Customer Credit & Debt Ledger) ---
+    function isValidCustomer(data, targetCustomerId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'fullName', 'phone', 'note',
+          'creditLimit', 'currentDebt', 'totalCreditSales', 'totalPaid',
+          'status', 'lastTxId', 'lastTransactionAt',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'fullName', 'phone', 'note',
+          'creditLimit', 'currentDebt', 'totalCreditSales', 'totalPaid',
+          'status', 'lastTxId', 'lastTransactionAt',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == targetCustomerId
+        && isValidCafeId(data.cafeId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() <= 24
+        && data.note is string && data.note.size() <= 300
+        && (data.creditLimit is int || data.creditLimit is float) && data.creditLimit >= 0 && data.creditLimit <= 1000000
+        && (data.currentDebt is int || data.currentDebt is float) && data.currentDebt >= 0 && data.currentDebt <= 10000000
+        && (data.totalCreditSales is int || data.totalCreditSales is float) && data.totalCreditSales >= 0 && data.totalCreditSales <= 100000000
+        && (data.totalPaid is int || data.totalPaid is float) && data.totalPaid >= 0 && data.totalPaid <= 100000000
+        && data.status in ['active', 'blocked']
+        && data.lastTxId is string && data.lastTxId.size() <= 128
+        && (data.lastTxId == '' || isValidId(data.lastTxId))
+        && (data.lastTransactionAt == null || data.lastTransactionAt is timestamp)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerTransaction(data, targetTxId) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'customerId', 'customerName', 'type',
+          'amount', 'signedDelta', 'balanceAfter',
+          'orderId', 'orderNumber', 'note', 'dateKey',
+          'performedByUid', 'performedByUsername', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cafeId', 'customerId', 'customerName', 'type',
+          'amount', 'signedDelta', 'balanceAfter',
+          'orderId', 'orderNumber', 'note', 'dateKey',
+          'performedByUid', 'performedByUsername', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == targetTxId
+        && isValidCafeId(data.cafeId)
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.type in ['credit_sale', 'payment', 'credit_cancel']
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 10000000
+        && (data.signedDelta is int || data.signedDelta is float)
+        && (
+          (data.type == 'credit_sale' && math.abs(data.signedDelta - data.amount) < 0.002)
+          || (data.type in ['payment', 'credit_cancel'] && math.abs(data.signedDelta + data.amount) < 0.002)
+        )
+        && (data.balanceAfter is int || data.balanceAfter is float) && data.balanceAfter >= 0 && data.balanceAfter <= 10000000
+        && data.orderId is string && data.orderId.size() <= 128
+        && (data.orderId == '' || isValidId(data.orderId))
+        && data.orderNumber is int && data.orderNumber >= 0 && data.orderNumber <= 1000000
+        && data.note is string && data.note.size() <= 300
+        && isValidDateKey(data.dateKey)
+        && isValidId(data.performedByUid)
+        && data.performedByUsername is string && data.performedByUsername.size() >= 1 && data.performedByUsername.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
+    function withinGlobalMaxCreditLimit(cafeId, limitVal) {
+      return !exists(/databases/$(database)/documents/cafeSettings/$(cafeId))
+        || !('maxCustomerCreditLimit' in get(/databases/$(database)/documents/cafeSettings/$(cafeId)).data)
+        || get(/databases/$(database)/documents/cafeSettings/$(cafeId)).data.maxCustomerCreditLimit <= 0
+        || limitVal <= get(/databases/$(database)/documents/cafeSettings/$(cafeId)).data.maxCustomerCreditLimit + 0.001;
+    }
+
+    function matchesCustomerSaleTx(customerId, prev, next, txData) {
+      return txData.cafeId == prev.cafeId
+        && txData.customerId == customerId
+        && txData.type == 'credit_sale'
+        && txData.performedByUid == request.auth.uid
+        && txData.orderId != ''
+        && math.abs((next.currentDebt - prev.currentDebt) - txData.amount) < 0.002
+        && math.abs(txData.balanceAfter - next.currentDebt) < 0.002;
+    }
+
+    function matchesCustomerPaymentTx(customerId, prev, next, txData) {
+      return txData.cafeId == prev.cafeId
+        && txData.customerId == customerId
+        && txData.type == 'payment'
+        && txData.performedByUid == request.auth.uid
+        && txData.orderId == ''
+        && math.abs((prev.currentDebt - next.currentDebt) - txData.amount) < 0.002
+        && math.abs(txData.balanceAfter - next.currentDebt) < 0.002;
     }
 
     // --- Collection Rules ---
@@ -1372,7 +1510,15 @@ service cloud.firestore {
     }
 
     match /shifts/{shiftId} {
-      allow get: if isValidId(shiftId) && isActiveUserInCafe(existing().cafeId);
+      allow get: if isValidId(shiftId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
       allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(shiftId)
         && isAdminInCafe(incoming().cafeId)
@@ -1393,7 +1539,15 @@ service cloud.firestore {
     }
 
     match /inventory/{itemId} {
-      allow get: if isValidId(itemId) && isActiveUserInCafe(existing().cafeId);
+      allow get: if isValidId(itemId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
       allow list: if isActiveUserInCafe(resource.data.cafeId);
       allow create: if isValidId(itemId)
         && isAdminInCafe(incoming().cafeId)
@@ -1405,17 +1559,16 @@ service cloud.firestore {
         && isValidInventoryItem(incoming(), itemId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
+        && (!('createdBy' in existing()) || incoming().createdBy == existing().createdBy)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
-          isAdminInCafe(existing().cafeId)
-          ||
           (
-            isActiveUserInCafe(existing().cafeId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['currentQty', 'lastMovementId', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentQty', 'lastMovementId', 'updatedAt'])
             && incoming().currentQty < existing().currentQty
             && incoming().lastMovementId != ''
+            && isSignedIn()
+            && !exists(/databases/$(database)/documents/stockMovements/$(incoming().lastMovementId))
             && existsAfter(/databases/$(database)/documents/stockMovements/$(incoming().lastMovementId))
             && matchesSaleMovement(
               itemId,
@@ -1425,6 +1578,7 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/stockMovements/$(incoming().lastMovementId)).data
             )
           )
+          || isAdminInCafe(existing().cafeId)
         );
       allow delete: if isValidId(itemId) && isAdminInCafe(existing().cafeId);
     }
@@ -1438,26 +1592,32 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && (
           (
-            isAdminInCafe(incoming().cafeId)
-            && existsAfter(/databases/$(database)/documents/inventory/$(incoming().itemId))
-            && getAfter(/databases/$(database)/documents/inventory/$(incoming().itemId)).data.cafeId == incoming().cafeId
+            incoming().type == 'sale'
+            && incoming().quantityDelta < 0
+            && incoming().orderId != ''
+            && isValidPosOrderAnchor(incoming().orderId, incoming().cafeId)
           )
           ||
           (
-            isActiveUserInCafe(incoming().cafeId)
-            && incoming().type == 'sale'
-            && incoming().quantityDelta < 0
-            && incoming().orderId != ''
-            && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
-            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.cafeId == incoming().cafeId
-            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.workerUid == request.auth.uid
+            incoming().type in ['supply', 'waste', 'adjustment', 'return']
+            && isAdminInCafe(incoming().cafeId)
+            && existsAfter(/databases/$(database)/documents/inventory/$(incoming().itemId))
+            && getAfter(/databases/$(database)/documents/inventory/$(incoming().itemId)).data.cafeId == incoming().cafeId
           )
         );
       allow update, delete: if false;
     }
 
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && isActiveUserInCafe(existing().cafeId);
+      allow get: if isValidId(categoryId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
       allow list: if isActiveUserInCafe(resource.data.cafeId);
       allow create: if isValidId(categoryId)
         && isAdminInCafe(incoming().cafeId)
@@ -1478,7 +1638,15 @@ service cloud.firestore {
     }
 
     match /products/{productId} {
-      allow get: if isValidId(productId) && isActiveUserInCafe(existing().cafeId);
+      allow get: if isValidId(productId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
       allow list: if isActiveUserInCafe(resource.data.cafeId);
       allow create: if isValidId(productId)
         && isAdminInCafe(incoming().cafeId)
@@ -1532,16 +1700,12 @@ service cloud.firestore {
       );
       allow list: if isAdminInCafe(resource.data.cafeId);
       allow create: if isValidId(counterId)
-        && isActiveUserInCafe(incoming().cafeId)
         && isValidCounter(incoming(), counterId)
         && incoming().id.matches('^' + incoming().cafeId + '_[0-9]{8}$')
         && incoming().seq == 1
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.cafeId == incoming().cafeId
-        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.workerUid == request.auth.uid;
+        && isValidPosOrderAnchor(incoming().lastOrderId, incoming().cafeId);
       allow update: if isValidId(counterId)
-        && isActiveUserInCafe(existing().cafeId)
         && isValidCounter(incoming(), counterId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
@@ -1549,28 +1713,38 @@ service cloud.firestore {
         && incoming().seq == existing().seq + 1
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['seq', 'lastOrderId', 'updatedAt'])
-        && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.cafeId == existing().cafeId
-        && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.workerUid == request.auth.uid;
+        && isValidPosOrderAnchor(incoming().lastOrderId, existing().cafeId);
       allow delete: if false;
     }
 
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
-        isAdminInCafe(existing().cafeId)
-        || (isActiveUserInCafe(existing().cafeId) && (
-          existing().workerUid == request.auth.uid
-          || (
-            callerUser().shiftId != ''
-            && existing().shiftId == callerUser().shiftId
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
           )
-        ))
+          : (
+            isAdminInCafe(existing().cafeId)
+            || (isActiveUserInCafe(existing().cafeId) && (
+              existing().workerUid == request.auth.uid
+              || (
+                'shiftId' in callerUser()
+                && callerUser().shiftId is string
+                && callerUser().shiftId != ''
+                && existing().shiftId == callerUser().shiftId
+              )
+            ))
+          )
       );
       allow list: if isAdminInCafe(resource.data.cafeId) || (
         isActiveUserInCafe(resource.data.cafeId) && (
           resource.data.workerUid == request.auth.uid
           || (
-            callerUser().shiftId != ''
+            'shiftId' in callerUser()
+            && callerUser().shiftId is string
+            && callerUser().shiftId != ''
             && resource.data.shiftId == callerUser().shiftId
           )
         )
@@ -1581,8 +1755,29 @@ service cloud.firestore {
         && 'totalCost' in incoming()
         && 'costAtSale' in incoming().items[0]
         && orderItemsMatchCatalog(incoming().items, incoming().totalAmount, incoming().cafeId)
+        && (
+          incoming().paymentMethod == 'cash'
+          || (
+            incoming().paymentMethod == 'credit'
+            && incoming().items.size() <= 5
+            && incoming().totalAmount > 0
+            && (!('isOfflineOrder' in incoming()) || incoming().isOfflineOrder == false)
+            && exists(/databases/$(database)/documents/customers/$(incoming().customerId))
+            && get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.cafeId == incoming().cafeId
+            && get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.status == 'active'
+            && incoming().customerName == get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.fullName
+            && existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId))
+            && getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.currentDebt
+              <= get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.creditLimit + 0.001
+            && math.abs(
+              (getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.currentDebt
+                - get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.currentDebt)
+              - incoming().totalAmount
+            ) < 0.002
+          )
+        )
         && incoming().workerUid == request.auth.uid
-        && incoming().shiftId == callerUser().shiftId
+        && incoming().shiftId == (('shiftId' in callerUser() && callerUser().shiftId is string) ? callerUser().shiftId : '')
         && incoming().status == 'completed'
         && incoming().cancelReason == ''
         && incoming().cancelledByUid == ''
@@ -1590,7 +1785,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(orderId)
         && isAdminInCafe(existing().cafeId)
-        && isValidOrder(incoming(), orderId)
+        && isValidOrderCore(incoming(), orderId)
+        && (!('paymentMethod' in existing()) || 'paymentMethod' in incoming())
         && existing().status == 'completed'
         && incoming().status == 'cancelled'
         && incoming().id == existing().id
@@ -1612,8 +1808,16 @@ service cloud.firestore {
 
     match /cancelRequests/{requestId} {
       allow get: if isValidId(requestId) && (
-        isAdminInCafe(existing().cafeId)
-        || (isActiveUserInCafe(existing().cafeId) && existing().requestedByUid == request.auth.uid)
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : (
+            isAdminInCafe(existing().cafeId)
+            || (isActiveUserInCafe(existing().cafeId) && existing().requestedByUid == request.auth.uid)
+          )
       );
       allow list: if isAdminInCafe(resource.data.cafeId)
         || (isActiveUserInCafe(resource.data.cafeId) && resource.data.requestedByUid == request.auth.uid);
@@ -1705,8 +1909,16 @@ service cloud.firestore {
 
     match /attendance/{attendanceId} {
       allow get: if isValidId(attendanceId) && (
-        isAdminInCafe(existing().cafeId)
-        || (isActiveUserInCafe(existing().cafeId) && existing().workerUid == request.auth.uid)
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : (
+            isAdminInCafe(existing().cafeId)
+            || (isActiveUserInCafe(existing().cafeId) && existing().workerUid == request.auth.uid)
+          )
       );
       allow list: if isAdminInCafe(resource.data.cafeId)
         || (isActiveUserInCafe(resource.data.cafeId) && resource.data.workerUid == request.auth.uid);
@@ -2072,46 +2284,42 @@ service cloud.firestore {
         && isValidDailySummary(incoming(), summaryId)
         && incoming().updatedAt == request.time
         && (
-          isAdminInCafe(incoming().cafeId)
-          || (
-            isActiveUserInCafe(incoming().cafeId)
-            && incoming().lastOrderId != ''
-            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+          (
+            incoming().lastOrderId != ''
             && incoming().completedOrdersCount == 1
             && incoming().cancelledOrdersCount == 0
             && incoming().cancelledAmount == 0
+            && isValidPosOrderAnchor(incoming().lastOrderId, incoming().cafeId)
             && matchesOrderForSummaryCreate(
               incoming(),
               getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data
             )
           )
+          || isAdminInCafe(incoming().cafeId)
         );
       allow update: if isValidId(summaryId)
         && isValidDailySummary(incoming(), summaryId)
         && incoming().id == existing().id
         && incoming().cafeId == existing().cafeId
         && incoming().dateKey == existing().dateKey
-        && incoming().monthKey == existing().monthKey
+        && (!('monthKey' in existing()) || incoming().monthKey == existing().monthKey)
         && incoming().updatedAt == request.time
         && (
-          isAdminInCafe(existing().cafeId)
-          || (
-            isActiveUserInCafe(existing().cafeId)
-            && incoming().lastOrderId != ''
-            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-            && incoming().completedOrdersCount == existing().completedOrdersCount + 1
-            && incoming().cancelledOrdersCount == existing().cancelledOrdersCount
-            && incoming().cancelledAmount == existing().cancelledAmount
-            && incoming().totalCost >= existing().totalCost - 0.001
-            && incoming().totalItemsSold > existing().totalItemsSold
+          (
+            incoming().lastOrderId != ''
+            && incoming().completedOrdersCount == ((('completedOrdersCount' in existing() && existing().completedOrdersCount is int) ? existing().completedOrdersCount : 0) + 1)
+            && incoming().cancelledOrdersCount == (('cancelledOrdersCount' in existing() && existing().cancelledOrdersCount is int) ? existing().cancelledOrdersCount : 0)
+            && incoming().cancelledAmount == (('cancelledAmount' in existing() && (existing().cancelledAmount is int || existing().cancelledAmount is float)) ? existing().cancelledAmount : 0)
+            && (!('totalCost' in existing()) || !(existing().totalCost is int || existing().totalCost is float) || incoming().totalCost >= existing().totalCost - 0.001)
+            && (!('totalItemsSold' in existing()) || !(existing().totalItemsSold is int) || incoming().totalItemsSold > existing().totalItemsSold)
+            && isValidPosOrderAnchor(incoming().lastOrderId, existing().cafeId)
             && matchesOrderForSummaryUpdate(
               incoming(),
               existing(),
               getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data
             )
           )
+          || isAdminInCafe(existing().cafeId)
         );
       allow delete: if false;
     }
@@ -2139,6 +2347,14 @@ service cloud.firestore {
           )
           || isAdminInCafe(incoming().cafeId)
           || (isActiveUserInCafe(incoming().cafeId) && incoming().action == 'REQUEST_CANCEL')
+          || (
+            isActiveUserInCafe(incoming().cafeId)
+            && incoming().action == 'CUSTOMER_DEBT_PAYMENT'
+            && incoming().performedByUid == request.auth.uid
+            && isValidId(incoming().targetUid)
+            && existsAfter(/databases/$(database)/documents/customers/$(incoming().targetUid))
+            && getAfter(/databases/$(database)/documents/customers/$(incoming().targetUid)).data.cafeId == incoming().cafeId
+          )
           || (
             isActiveUserInCafe(incoming().cafeId)
             && incoming().action == 'CREATE_SHIFT_CLOSING'
@@ -2273,6 +2489,163 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidCompositeId(notifId) && isAdminInCafe(existing().cafeId);
+    }
+
+    // --- Phase 7: Customers & Credit Ledger ---
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
+      allow list: if isActiveUserInCafe(resource.data.cafeId);
+      allow create: if isValidId(customerId)
+        && isAdminInCafe(incoming().cafeId)
+        && isValidCustomer(incoming(), customerId)
+        && withinGlobalMaxCreditLimit(incoming().cafeId, incoming().creditLimit)
+        && incoming().currentDebt == 0
+        && incoming().totalCreditSales == 0
+        && incoming().totalPaid == 0
+        && incoming().lastTxId == ''
+        && incoming().lastTransactionAt == null
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId)
+        && isValidCustomer(incoming(), customerId)
+        && incoming().id == existing().id
+        && incoming().cafeId == existing().cafeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'note', 'creditLimit', 'status', 'updatedAt'
+            ])
+            && isAdminInCafe(existing().cafeId)
+            && withinGlobalMaxCreditLimit(existing().cafeId, incoming().creditLimit)
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentDebt', 'totalCreditSales', 'lastTxId', 'lastTransactionAt', 'updatedAt'
+            ])
+            && isSignedIn()
+            && existing().status == 'active'
+            && incoming().lastTxId != ''
+            && incoming().lastTxId != existing().lastTxId
+            && incoming().lastTransactionAt == request.time
+            && incoming().currentDebt > existing().currentDebt
+            && incoming().currentDebt <= existing().creditLimit + 0.001
+            && math.abs((incoming().totalCreditSales - existing().totalCreditSales) - (incoming().currentDebt - existing().currentDebt)) < 0.002
+            && !exists(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId))
+            && existsAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId))
+            && matchesCustomerSaleTx(
+              customerId,
+              existing(),
+              incoming(),
+              getAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId)).data
+            )
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentDebt', 'totalPaid', 'lastTxId', 'lastTransactionAt', 'updatedAt'
+            ])
+            && incoming().lastTxId != ''
+            && incoming().lastTxId != existing().lastTxId
+            && incoming().lastTransactionAt == request.time
+            && incoming().currentDebt < existing().currentDebt
+            && incoming().currentDebt >= 0
+            && math.abs((incoming().totalPaid - existing().totalPaid) - (existing().currentDebt - incoming().currentDebt)) < 0.002
+            && isActiveUserInCafe(existing().cafeId)
+            && !exists(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId))
+            && existsAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId))
+            && matchesCustomerPaymentTx(
+              customerId,
+              existing(),
+              incoming(),
+              getAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId)).data
+            )
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentDebt', 'totalCreditSales', 'lastTxId', 'lastTransactionAt', 'updatedAt'
+            ])
+            && incoming().lastTxId != ''
+            && incoming().lastTxId != existing().lastTxId
+            && incoming().lastTransactionAt == request.time
+            && incoming().currentDebt <= existing().currentDebt
+            && incoming().currentDebt >= 0
+            && incoming().totalCreditSales <= existing().totalCreditSales
+            && isAdminInCafe(existing().cafeId)
+            && existsAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId))
+            && getAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId)).data.type == 'credit_cancel'
+            && getAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId)).data.customerId == customerId
+            && getAfter(/databases/$(database)/documents/customerTransactions/$(incoming().lastTxId)).data.cafeId == existing().cafeId
+          )
+        );
+      allow delete: if isValidId(customerId)
+        && isAdminInCafe(existing().cafeId)
+        && existing().currentDebt == 0;
+    }
+
+    match /customerTransactions/{txId} {
+      allow get: if isValidId(txId) && (
+        resource == null
+          ? (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && isActiveUserInCafe(callerUser().cafeId)
+          )
+          : isActiveUserInCafe(existing().cafeId)
+      );
+      allow list: if isActiveUserInCafe(resource.data.cafeId);
+      allow create: if isValidId(txId)
+        && isValidCustomerTransaction(incoming(), txId)
+        && incoming().performedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (
+            incoming().type == 'credit_sale'
+            && incoming().orderId != ''
+            && incoming().orderNumber >= 1
+            && isValidPosOrderAnchor(incoming().orderId, incoming().cafeId)
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.paymentMethod == 'credit'
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.customerId == incoming().customerId
+            && math.abs(getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.totalAmount - incoming().amount) < 0.002
+            && existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId))
+            && getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.lastTxId == txId
+          )
+          ||
+          (
+            incoming().type == 'payment'
+            && isActiveUserInCafe(incoming().cafeId)
+            && incoming().orderId == ''
+            && incoming().orderNumber == 0
+            && existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId))
+            && getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.cafeId == incoming().cafeId
+            && getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.lastTxId == txId
+          )
+          ||
+          (
+            incoming().type == 'credit_cancel'
+            && isAdminInCafe(incoming().cafeId)
+            && incoming().orderId != ''
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'cancelled'
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.customerId == incoming().customerId
+            && existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId))
+            && getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.lastTxId == txId
+          )
+        );
+      allow update, delete: if false;
     }
   }
 }

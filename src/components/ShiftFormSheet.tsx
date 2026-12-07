@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {useSettings} from '../contexts/SettingsContext';
 import {Shift, ShiftInput} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {BottomSheet} from './BottomSheet';
 
 interface ShiftFormSheetProps {
@@ -56,8 +57,8 @@ export const ShiftFormSheet: React.FC<ShiftFormSheetProps> = ({
         await onCreate({name: name.trim(), startTime, endTime});
       }
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

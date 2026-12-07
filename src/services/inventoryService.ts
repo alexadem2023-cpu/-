@@ -427,6 +427,12 @@ export async function recordSupply(
       );
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      ['ITEM_NOT_FOUND', 'CROSS_TENANT_ACCESS_DENIED', 'MISSING_CAFE_ID'].includes(error.message)
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `inventory/${item.id}`);
   }
 }
@@ -494,6 +500,12 @@ export async function recordWaste(
       );
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      ['ITEM_NOT_FOUND', 'CROSS_TENANT_ACCESS_DENIED', 'MISSING_CAFE_ID'].includes(error.message)
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `inventory/${item.id}`);
   }
 }
@@ -562,6 +574,12 @@ export async function adjustInventoryQty(
       );
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      ['ITEM_NOT_FOUND', 'CROSS_TENANT_ACCESS_DENIED', 'MISSING_CAFE_ID'].includes(error.message)
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `inventory/${item.id}`);
   }
 }
@@ -613,6 +631,9 @@ export async function recordProductConsumptionWaste(params: {
   const uniqueItemIds = Array.from(requiredByItem.keys());
   if (uniqueItemIds.length === 0) {
     throw new Error('NO_RECIPE_INGREDIENTS');
+  }
+  if (uniqueItemIds.length > 8) {
+    throw new Error('TOO_MANY_INGREDIENTS');
   }
 
   const kindPrefix =
@@ -706,6 +727,18 @@ export async function recordProductConsumptionWaste(params: {
       );
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      [
+        'NO_PRODUCTS_SELECTED',
+        'NO_RECIPE_INGREDIENTS',
+        'TOO_MANY_INGREDIENTS',
+        'CROSS_TENANT_ACCESS_DENIED',
+        'MISSING_CAFE_ID',
+      ].includes(error.message)
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'inventory/product_consumption');
   }
 }

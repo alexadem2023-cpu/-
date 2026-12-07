@@ -12,6 +12,7 @@ import {
   UserAccount,
 } from '../types/models';
 import {formatTimeOnly} from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 import {getTodayDateKey} from '../utils/units';
 import {BottomSheet} from './BottomSheet';
 
@@ -127,7 +128,7 @@ export const AttendanceManualSheet: React.FC<AttendanceManualSheetProps> = ({
       } else if (msg === 'REASON_REQUIRED') {
         setError(t.attendance.reasonRequiredError);
       } else {
-        setError(t.auth.errors.unknown);
+        setError(mapAppError(err, t));
       }
     } finally {
       setSubmitting(false);

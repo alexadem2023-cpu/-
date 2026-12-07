@@ -1,6 +1,7 @@
-import {onAuthStateChanged, signOut} from 'firebase/auth';
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
-import {auth} from '../config/firebase';
+import {onAuthStateChanged, signOut, User as FirebaseUser} from 'firebase/auth';
+import {doc, getDocFromServer} from 'firebase/firestore';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
+import {auth, db} from '../config/firebase';
 import {
   AuthProviderSummary,
   checkBootstrapStatus,
@@ -8,9 +9,10 @@ import {
   consumeGoogleRedirectResult,
   getAuthProviderSummary,
   getCafeInfo,
+  mapUserDoc,
   signOutUser,
   subscribeToUserAccount,
-  waitForActiveGoogleAuthFlow,
+  waitForActiveAuthFlow,
 } from '../services/authService';
 import {Cafe, UserAccount} from '../types/models';
 
@@ -36,10 +38,13 @@ interface AuthContextValue {
   bootstrapRetrying: boolean;
   forcedReason: AuthForcedReason;
   googleRedirectError: unknown | null;
+  sessionError: unknown | null;
   clearForcedReason: () => void;
   clearGoogleRedirectError: () => void;
+  clearSessionError: () => void;
   refreshBootstrapStatus: () => Promise<void>;
   refreshAuthProviders: () => void;
+  refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -58,6 +63,12 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   const [bootstrapRetrying, setBootstrapRetrying] = useState(false);
   const [forcedReason, setForcedReason] = useState<AuthForcedReason>(null);
   const [googleRedirectError, setGoogleRedirectError] = useState<unknown | null>(null);
+  const [sessionError, setSessionError] = useState<unknown | null>(null);
+
+  const mountedRef = useRef(true);
+  const authRunSeqRef = useRef(0);
+  const unsubUserDocRef = useRef<(() => void) | null>(null);
+  const redirectCheckPromiseRef = useRef<Promise<UserAccount | null> | null>(null);
 
   const refreshAuthProviders = useCallback(() => {
     setAuthProviders(getAuthProviderSummary(auth.currentUser));
@@ -67,35 +78,34 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     setBootstrapRetrying(true);
     try {
       const isInit = await checkBootstrapStatus();
+      if (!mountedRef.current) return;
       setBootstrapped(isInit);
       setBootstrapError(false);
     } catch {
+      if (!mountedRef.current) return;
       setBootstrapError(true);
     } finally {
-      setBootstrapRetrying(false);
+      if (mountedRef.current) {
+        setBootstrapRetrying(false);
+      }
     }
   }, []);
 
-  useEffect(() => {
-    let unsubUserDoc: (() => void) | null = null;
-    let mounted = true;
+  const hydrateFirebaseUser = useCallback(
+    async (firebaseUser: FirebaseUser | null) => {
+      const seq = ++authRunSeqRef.current;
+      const isStale = () => !mountedRef.current || seq !== authRunSeqRef.current;
 
-    const redirectCheckPromise = consumeGoogleRedirectResult().catch((err) => {
-      if (mounted) {
-        setGoogleRedirectError(err);
-      }
-      return null;
-    });
-
-    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (unsubUserDoc) {
-        unsubUserDoc();
-        unsubUserDoc = null;
+      if (unsubUserDocRef.current) {
+        unsubUserDocRef.current();
+        unsubUserDocRef.current = null;
       }
 
-      await redirectCheckPromise;
-      await waitForActiveGoogleAuthFlow();
-      if (!mounted) return;
+      if (redirectCheckPromiseRef.current) {
+        await redirectCheckPromiseRef.current;
+      }
+      await waitForActiveAuthFlow();
+      if (isStale()) return;
 
       const currentAuthUser = auth.currentUser;
       if (!firebaseUser || !currentAuthUser || currentAuthUser.uid !== firebaseUser.uid) {
@@ -106,109 +116,184 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         setOwnerEmail(null);
         setAuthProviders(EMPTY_PROVIDERS);
         await refreshBootstrapStatus();
-        if (mounted) setLoading(false);
+        if (!isStale()) {
+          setLoading(false);
+        }
         return;
       }
 
       setLoading(true);
       setAuthProviders(getAuthProviderSummary(currentAuthUser));
       const ownerFlag = await checkIsOwner(firebaseUser.uid);
-      if (!mounted || auth.currentUser?.uid !== firebaseUser.uid) return;
+      if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
+
       setIsOwner(ownerFlag);
       setOwnerUid(ownerFlag ? firebaseUser.uid : null);
       setOwnerEmail(ownerFlag ? firebaseUser.email || null : null);
 
-      unsubUserDoc = subscribeToUserAccount(
-        firebaseUser.uid,
-        async (account) => {
-          if (!mounted) return;
+      const processAccount = async (account: UserAccount | null, fromCache: boolean) => {
+        if (isStale()) return;
+        await waitForActiveAuthFlow();
+        if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
 
-          await waitForActiveGoogleAuthFlow();
-          if (!mounted || auth.currentUser?.uid !== firebaseUser.uid) return;
+        setAuthProviders(getAuthProviderSummary(auth.currentUser));
 
-          setAuthProviders(getAuthProviderSummary(auth.currentUser));
-
-          if (!account) {
-            setUser(null);
-            setCafe(null);
-            if (ownerFlag) {
-              // Standalone platform owner without a /users document
-              setForcedReason(null);
-              setBootstrapError(false);
-              setBootstrapped(true);
-              setLoading(false);
+        let resolvedAccount = account;
+        if ((!resolvedAccount || resolvedAccount.status !== 'active') && fromCache) {
+          try {
+            const serverSnap = await getDocFromServer(doc(db, 'users', firebaseUser.uid));
+            if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
+            resolvedAccount = serverSnap.exists()
+              ? mapUserDoc(serverSnap.id, serverSnap.data())
+              : null;
+          } catch {
+            // If server is unreachable right now and cache simply had a miss while online check fails,
+            // wait for live snapshot instead of prematurely deleting/signing out.
+            if (!resolvedAccount) {
               return;
             }
-            setForcedReason('deleted');
+          }
+        }
+
+        if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
+
+        if (!resolvedAccount) {
+          setUser(null);
+          setCafe(null);
+          if (ownerFlag) {
+            setForcedReason(null);
+            setSessionError(null);
+            setBootstrapError(false);
+            setBootstrapped(true);
             setLoading(false);
-            await signOut(auth);
             return;
           }
+          setForcedReason('deleted');
+          setLoading(false);
+          await signOut(auth);
+          return;
+        }
 
-          if (account.status !== 'active') {
+        if (resolvedAccount.status !== 'active') {
+          setUser(null);
+          setCafe(null);
+          if (ownerFlag) {
+            setForcedReason(null);
+            setSessionError(null);
+            setBootstrapError(false);
+            setBootstrapped(true);
+            setLoading(false);
+            return;
+          }
+          setForcedReason('account_or_cafe_suspended');
+          setLoading(false);
+          await signOut(auth);
+          return;
+        }
+
+        setForcedReason(null);
+        setSessionError(null);
+        setBootstrapError(false);
+        setBootstrapped(true);
+        try {
+          const cafeData = resolvedAccount.cafeId
+            ? await getCafeInfo(resolvedAccount.cafeId)
+            : null;
+          if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
+          if (cafeData && cafeData.status !== 'active' && !ownerFlag) {
             setUser(null);
             setCafe(null);
-            if (ownerFlag) {
-              setForcedReason(null);
-              setBootstrapError(false);
-              setBootstrapped(true);
-              setLoading(false);
-              return;
-            }
             setForcedReason('account_or_cafe_suspended');
             setLoading(false);
             await signOut(auth);
             return;
           }
-
-          if (!mounted || auth.currentUser?.uid !== firebaseUser.uid) return;
-
-          setForcedReason(null);
-          setBootstrapError(false);
-          setBootstrapped(true);
-          try {
-            const cafeData = account.cafeId ? await getCafeInfo(account.cafeId) : null;
-            if (!mounted || auth.currentUser?.uid !== firebaseUser.uid) return;
-            if (cafeData && cafeData.status !== 'active' && !ownerFlag) {
-              setUser(null);
-              setCafe(null);
-              setForcedReason('account_or_cafe_suspended');
-              setLoading(false);
-              await signOut(auth);
-              return;
-            }
-            setUser(account);
-            setCafe(cafeData);
-          } catch {
-            if (mounted && auth.currentUser?.uid === firebaseUser.uid) {
-              setUser(account);
-              setCafe(null);
-            }
+          setUser(resolvedAccount);
+          setCafe(cafeData);
+        } catch {
+          if (!isStale() && auth.currentUser?.uid === firebaseUser.uid) {
+            setUser(resolvedAccount);
+            setCafe(null);
           }
-          if (mounted) setLoading(false);
+        }
+        if (!isStale()) {
+          setLoading(false);
+        }
+      };
+
+      unsubUserDocRef.current = subscribeToUserAccount(
+        firebaseUser.uid,
+        (account, meta) => {
+          void processAccount(account, meta.fromCache);
         },
-        () => {
-          if (mounted) {
-            setUser(null);
-            if (!ownerFlag) {
-              setCafe(null);
+        async (error) => {
+          if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
+          try {
+            const serverSnap = await getDocFromServer(doc(db, 'users', firebaseUser.uid));
+            if (isStale() || auth.currentUser?.uid !== firebaseUser.uid) return;
+            const fallbackAccount = serverSnap.exists()
+              ? mapUserDoc(serverSnap.id, serverSnap.data())
+              : null;
+            await processAccount(fallbackAccount, false);
+            return;
+          } catch {
+            // Fall through to clean sign-out with explicit error
+          }
+          if (isStale()) return;
+          setUser(null);
+          if (!ownerFlag) {
+            setCafe(null);
+            setSessionError(error || new Error('SESSION_VERIFICATION_FAILED'));
+            setLoading(false);
+            try {
+              await signOut(auth);
+            } catch {
+              // Ignore sign-out cleanup failure
             }
+          } else {
             setLoading(false);
           }
         }
       );
+    },
+    [refreshBootstrapStatus]
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    redirectCheckPromiseRef.current = consumeGoogleRedirectResult().catch((err) => {
+      if (mountedRef.current) {
+        setGoogleRedirectError(err);
+      }
+      return null;
+    });
+
+    const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      void hydrateFirebaseUser(firebaseUser);
     });
 
     return () => {
-      mounted = false;
+      mountedRef.current = false;
+      authRunSeqRef.current += 1;
       unsubAuth();
-      if (unsubUserDoc) unsubUserDoc();
+      if (unsubUserDocRef.current) {
+        unsubUserDocRef.current();
+        unsubUserDocRef.current = null;
+      }
     };
-  }, [refreshBootstrapStatus]);
+  }, [hydrateFirebaseUser]);
+
+  const refreshSession = useCallback(async () => {
+    if (auth.currentUser) {
+      await hydrateFirebaseUser(auth.currentUser);
+    }
+  }, [hydrateFirebaseUser]);
 
   const logout = useCallback(async () => {
     setForcedReason(null);
     setGoogleRedirectError(null);
+    setSessionError(null);
     await signOutUser();
   }, []);
 
@@ -227,10 +312,13 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         bootstrapRetrying,
         forcedReason,
         googleRedirectError,
+        sessionError,
         clearForcedReason: () => setForcedReason(null),
         clearGoogleRedirectError: () => setGoogleRedirectError(null),
+        clearSessionError: () => setSessionError(null),
         refreshBootstrapStatus,
         refreshAuthProviders,
+        refreshSession,
         logout,
       }}
     >

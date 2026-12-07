@@ -20,6 +20,7 @@ import {
 import {
   doc,
   DocumentData,
+  DocumentReference,
   getDoc,
   getDocFromServer,
   onSnapshot,
@@ -90,12 +91,50 @@ export function mapCafeDoc(data: DocumentData): Cafe {
   };
 }
 
+function isOfflineOrUnavailableError(error: unknown): boolean {
+  const code = (error as {code?: string})?.code || '';
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'auth/network-request-failed' ||
+    msg.includes('client is offline') ||
+    msg.includes('network')
+  );
+}
+
+export async function getFreshDoc(ref: DocumentReference<DocumentData>) {
+  try {
+    return await getDocFromServer(ref);
+  } catch (error) {
+    if (
+      isOfflineOrUnavailableError(error) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
+      return await getDoc(ref);
+    }
+    throw error;
+  }
+}
+
 export async function checkBootstrapStatus(): Promise<boolean> {
   const path = 'system/bootstrap';
   try {
     const snap = await getDocFromServer(doc(db, 'system', 'bootstrap'));
     return snap.exists() && snap.data()?.initialized === true;
   } catch (error) {
+    if (
+      isOfflineOrUnavailableError(error) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
+      try {
+        const cached = await getDoc(doc(db, 'system', 'bootstrap'));
+        if (cached.exists() && cached.data()?.initialized === true) {
+          return true;
+        }
+      } catch {
+        // Fall through to handleFirestoreError
+      }
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -123,16 +162,17 @@ export async function bootstrapFirstAdmin(params: {
     throw new Error('WEAK_PASSWORD');
   }
 
-  const alreadyBootstrapped = await checkBootstrapStatus();
-  if (alreadyBootstrapped) {
-    throw new Error('ALREADY_BOOTSTRAPPED');
-  }
+  return runWithAuthFlowLock(async () => {
+    const alreadyBootstrapped = await checkBootstrapStatus();
+    if (alreadyBootstrapped) {
+      throw new Error('ALREADY_BOOTSTRAPPED');
+    }
 
-  const email = toInternalEmail(normalizedUsername);
-  const credential = await createUserWithEmailAndPassword(auth, email, params.password);
-  const uid = credential.user.uid;
+    const email = toInternalEmail(normalizedUsername);
+    const credential = await createUserWithEmailAndPassword(auth, email, params.password);
+    const uid = credential.user.uid;
 
-  try {
+    try {
     const batch = writeBatch(db);
     const now = serverTimestamp();
 
@@ -214,21 +254,22 @@ export async function bootstrapFirstAdmin(params: {
       })
     );
 
-    await batch.commit();
+      await batch.commit();
 
-    return {
-      ...userPayload,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-  } catch (error) {
-    try {
-      await deleteUser(credential.user);
-    } catch {
-      // Ignore cleanup error
+      return {
+        ...userPayload,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    } catch (error) {
+      try {
+        await deleteUser(credential.user);
+      } catch {
+        // Ignore cleanup error
+      }
+      handleFirestoreError(error, OperationType.WRITE, 'system/bootstrap');
     }
-    handleFirestoreError(error, OperationType.WRITE, 'system/bootstrap');
-  }
+  });
 }
 
 export async function resolveCafeByCode(cafeCode: string): Promise<CafeCodeLookup | null> {
@@ -253,84 +294,114 @@ export async function resolveCafeByCode(cafeCode: string): Promise<CafeCodeLooku
   }
 }
 
+function stripInvisibleMarks(value: string): string {
+  return value.replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '');
+}
+
 export async function signInWithUsername(
   username: string,
   password: string,
   cafeCode?: string
 ): Promise<UserAccount> {
-  const normalizedUsername = username.trim().toLowerCase();
-  if (!isValidUsername(normalizedUsername)) {
+  const normalizedUsername = stripInvisibleMarks(username).trim().toLowerCase();
+  const rawCode = stripInvisibleMarks(String(cafeCode || '')).trim().toLowerCase();
+  const isLegacyOrEmptyCode =
+    !rawCode || rawCode === 'cafe_main' || rawCode === 'cafe-main' || rawCode === 'legacy';
+
+  let email: string;
+  if (isValidUsername(normalizedUsername)) {
+    let effectiveEmailCode: string | undefined;
+    if (!isLegacyOrEmptyCode) {
+      if (!isValidCafeCode(rawCode)) {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+      const lookup = await resolveCafeByCode(rawCode);
+      if (!lookup || lookup.status === 'suspended') {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+      effectiveEmailCode = lookup.isLegacyEmail ? undefined : lookup.cafeCode;
+    }
+    email = toInternalEmail(normalizedUsername, effectiveEmailCode);
+  } else if (isValidEmail(normalizedUsername)) {
+    if (!isLegacyOrEmptyCode) {
+      if (!isValidCafeCode(rawCode)) {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+      const lookup = await resolveCafeByCode(rawCode);
+      if (!lookup || lookup.status === 'suspended') {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+      const expectedSuffix = lookup.isLegacyEmail
+        ? '@cafe.local'
+        : `@${lookup.cafeCode}.cafe.local`;
+      if (!normalizedUsername.endsWith(expectedSuffix)) {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+    }
+    email = normalizedUsername;
+  } else {
     throw new Error('INVALID_CREDENTIALS');
   }
 
-  const rawCode = String(cafeCode || '').trim().toLowerCase();
-  let effectiveEmailCode: string | undefined;
-
-  if (rawCode && rawCode !== 'cafe_main' && rawCode !== 'cafe-main' && rawCode !== 'legacy') {
-    if (!isValidCafeCode(rawCode)) {
-      throw new Error('INVALID_CREDENTIALS');
-    }
-    const lookup = await resolveCafeByCode(rawCode);
-    if (!lookup || lookup.status === 'suspended') {
-      throw new Error('INVALID_CREDENTIALS');
-    }
-    effectiveEmailCode = lookup.isLegacyEmail ? undefined : lookup.cafeCode;
-  }
-
-  const email = toInternalEmail(normalizedUsername, effectiveEmailCode);
-  let credential;
-  try {
-    credential = await signInWithEmailAndPassword(auth, email, password);
-  } catch (error) {
-    const code = (error as {code?: string})?.code || '';
-    if (
-      code === 'auth/invalid-email' ||
-      code === 'auth/user-not-found' ||
-      code === 'auth/wrong-password' ||
-      code === 'auth/invalid-credential'
-    ) {
-      throw new Error('INVALID_CREDENTIALS');
-    }
-    throw error;
-  }
-
-  const uid = credential.user.uid;
-  const userPath = `users/${uid}`;
-
-  let snap;
-  try {
-    snap = await getDoc(doc(db, 'users', uid));
-  } catch (error) {
-    await signOut(auth);
-    handleFirestoreError(error, OperationType.GET, userPath);
-  }
-
-  if (!snap.exists()) {
-    await signOut(auth);
-    throw new Error('INVALID_CREDENTIALS');
-  }
-
-  const account = mapUserDoc(uid, snap.data());
-  if (account.status !== 'active') {
-    await signOut(auth);
-    throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
-  }
-
-  if (account.cafeId) {
+  return runWithAuthFlowLock(async () => {
+    let credential;
     try {
-      const cafeSnap = await getDoc(doc(db, 'cafes', account.cafeId));
-      if (cafeSnap.exists() && (cafeSnap.data()?.status || 'active') !== 'active') {
-        await signOut(auth);
-        throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
-      }
+      credential = await signInWithEmailAndPassword(auth, email, password);
     } catch (error) {
-      if (error instanceof Error && error.message === 'ACCOUNT_OR_CAFE_SUSPENDED') {
-        throw error;
+      const code = (error as {code?: string})?.code || '';
+      if (
+        code === 'auth/invalid-email' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/invalid-credential'
+      ) {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+      throw error;
+    }
+
+    const uid = credential.user.uid;
+
+    let snap;
+    try {
+      snap = await getFreshDoc(doc(db, 'users', uid));
+    } catch (error) {
+      await signOut(auth);
+      if (isOfflineOrUnavailableError(error)) {
+        const netErr = new Error('NETWORK_ERROR') as Error & {code?: string};
+        netErr.code = 'auth/network-request-failed';
+        throw netErr;
+      }
+      throw new Error('SESSION_VERIFICATION_FAILED');
+    }
+
+    if (!snap.exists()) {
+      await signOut(auth);
+      throw new Error('INVALID_CREDENTIALS');
+    }
+
+    const account = mapUserDoc(uid, snap.data());
+    if (account.status !== 'active') {
+      await signOut(auth);
+      throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
+    }
+
+    if (account.cafeId) {
+      try {
+        const cafeSnap = await getFreshDoc(doc(db, 'cafes', account.cafeId));
+        if (cafeSnap.exists() && (cafeSnap.data()?.status || 'active') !== 'active') {
+          await signOut(auth);
+          throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message === 'ACCOUNT_OR_CAFE_SUSPENDED') {
+          throw error;
+        }
       }
     }
-  }
 
-  return account;
+    return account;
+  });
 }
 
 export async function signInAsOwner(email: string, password: string): Promise<void> {
@@ -338,12 +409,14 @@ export async function signInAsOwner(email: string, password: string): Promise<vo
   if (!cleanEmail || !cleanEmail.includes('@')) {
     throw new Error('INVALID_OWNER_EMAIL');
   }
-  const credential = await signInWithEmailAndPassword(auth, cleanEmail, password);
-  const ownerOk = await checkIsOwner(credential.user.uid);
-  if (!ownerOk) {
-    await signOut(auth);
-    throw new Error('NOT_OWNER');
-  }
+  await runWithAuthFlowLock(async () => {
+    const credential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    const ownerOk = await checkIsOwner(credential.user.uid);
+    if (!ownerOk) {
+      await signOut(auth);
+      throw new Error('NOT_OWNER');
+    }
+  });
 }
 
 export async function signOutUser(): Promise<void> {
@@ -366,24 +439,30 @@ export async function changeOwnPassword(
   await updatePassword(currentUser, newPassword);
 }
 
+export interface UserAccountSnapshotMeta {
+  fromCache: boolean;
+}
+
 export function subscribeToUserAccount(
   uid: string,
-  onData: (account: UserAccount | null) => void,
+  onData: (account: UserAccount | null, meta: UserAccountSnapshotMeta) => void,
   onError: (error: Error) => void
 ): Unsubscribe {
   const path = `users/${uid}`;
   return onSnapshot(
     doc(db, 'users', uid),
+    {includeMetadataChanges: true},
     (snap) => {
+      const meta: UserAccountSnapshotMeta = {fromCache: snap.metadata.fromCache};
       if (!snap.exists()) {
-        onData(null);
+        onData(null, meta);
         return;
       }
-      onData(mapUserDoc(snap.id, snap.data()));
+      onData(mapUserDoc(snap.id, snap.data()), meta);
     },
     (error) => {
+      console.error('Firestore Error (subscribeToUserAccount):', path, error);
       onError(error);
-      handleFirestoreError(error, OperationType.GET, path);
     }
   );
 }
@@ -392,7 +471,7 @@ export async function getCafeInfo(cafeId: string): Promise<Cafe | null> {
   if (!cafeId) return null;
   const path = `cafes/${cafeId}`;
   try {
-    const snap = await getDoc(doc(db, 'cafes', cafeId));
+    const snap = await getFreshDoc(doc(db, 'cafes', cafeId));
     if (!snap.exists()) return null;
     return mapCafeDoc(snap.data());
   } catch (error) {
@@ -403,33 +482,39 @@ export async function getCafeInfo(cafeId: string): Promise<Cafe | null> {
 export async function checkIsOwner(uid: string): Promise<boolean> {
   if (!uid) return false;
   try {
-    const snap = await getDoc(doc(db, 'owners', uid));
+    const snap = await getFreshDoc(doc(db, 'owners', uid));
     return snap.exists();
   } catch {
     return false;
   }
 }
 
-let activeGoogleFlowPromise: Promise<unknown> | null = null;
+let activeAuthFlowPromise: Promise<unknown> | null = null;
 let cachedRedirectPromise: Promise<UserAccount | null> | null = null;
 
-export async function waitForActiveGoogleAuthFlow(): Promise<void> {
-  if (activeGoogleFlowPromise) {
+export async function waitForActiveAuthFlow(): Promise<void> {
+  while (activeAuthFlowPromise) {
+    const current = activeAuthFlowPromise;
     try {
-      await activeGoogleFlowPromise;
+      await current;
     } catch {
       // Errors are surfaced to the caller that initiated the flow
+    }
+    if (activeAuthFlowPromise === current) {
+      break;
     }
   }
 }
 
-function runWithGoogleFlowLock<T>(task: () => Promise<T>): Promise<T> {
+export const waitForActiveGoogleAuthFlow = waitForActiveAuthFlow;
+
+function runWithAuthFlowLock<T>(task: () => Promise<T>): Promise<T> {
   const p = task().finally(() => {
-    if (activeGoogleFlowPromise === p) {
-      activeGoogleFlowPromise = null;
+    if (activeAuthFlowPromise === p) {
+      activeAuthFlowPromise = null;
     }
   });
-  activeGoogleFlowPromise = p;
+  activeAuthFlowPromise = p;
   return p;
 }
 
@@ -493,7 +578,19 @@ async function finishGoogleCredential(credential: UserCredential): Promise<UserA
   const isNewUser = getAdditionalUserInfo(credential)?.isNewUser === true;
   const uid = firebaseUser.uid;
 
-  const userSnap = await getDoc(doc(db, 'users', uid));
+  let userSnap;
+  try {
+    userSnap = await getFreshDoc(doc(db, 'users', uid));
+  } catch (err) {
+    await cleanupUninvitedGoogleUser(firebaseUser, isNewUser);
+    if (isOfflineOrUnavailableError(err)) {
+      const netErr = new Error('NETWORK_ERROR') as Error & {code?: string};
+      netErr.code = 'auth/network-request-failed';
+      throw netErr;
+    }
+    throw new Error('SESSION_VERIFICATION_FAILED');
+  }
+
   if (userSnap.exists()) {
     const account = mapUserDoc(uid, userSnap.data());
     if (account.role !== 'admin') {
@@ -506,7 +603,7 @@ async function finishGoogleCredential(credential: UserCredential): Promise<UserA
     }
     if (account.cafeId) {
       try {
-        const cafeSnap = await getDoc(doc(db, 'cafes', account.cafeId));
+        const cafeSnap = await getFreshDoc(doc(db, 'cafes', account.cafeId));
         if (cafeSnap.exists() && (cafeSnap.data()?.status || 'active') !== 'active') {
           await signOut(auth);
           throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
@@ -528,9 +625,14 @@ async function finishGoogleCredential(credential: UserCredential): Promise<UserA
 
   let inviteSnap;
   try {
-    inviteSnap = await getDoc(doc(db, 'adminInvites', normalizedEmail));
-  } catch {
+    inviteSnap = await getFreshDoc(doc(db, 'adminInvites', normalizedEmail));
+  } catch (err) {
     await cleanupUninvitedGoogleUser(firebaseUser, isNewUser);
+    if (isOfflineOrUnavailableError(err)) {
+      const netErr = new Error('NETWORK_ERROR') as Error & {code?: string};
+      netErr.code = 'auth/network-request-failed';
+      throw netErr;
+    }
     throw new Error('INVALID_CREDENTIALS');
   }
 
@@ -563,11 +665,16 @@ async function finishGoogleCredential(credential: UserCredential): Promise<UserA
       throw err;
     }
     await cleanupUninvitedGoogleUser(firebaseUser, isNewUser);
+    if (isOfflineOrUnavailableError(err)) {
+      const netErr = new Error('NETWORK_ERROR') as Error & {code?: string};
+      netErr.code = 'auth/network-request-failed';
+      throw netErr;
+    }
     throw new Error('INVALID_CREDENTIALS');
   }
 
   try {
-    const cafeSnap = await getDoc(doc(db, 'cafes', cafeId));
+    const cafeSnap = await getFreshDoc(doc(db, 'cafes', cafeId));
     if (cafeSnap.exists() && (cafeSnap.data()?.status || 'active') !== 'active') {
       await cleanupUninvitedGoogleUser(firebaseUser, isNewUser);
       throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
@@ -638,8 +745,46 @@ async function finishGoogleCredential(credential: UserCredential): Promise<UserA
   }
 }
 
+function isRunningInsideIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function mapGoogleProviderError(error: unknown): never {
+  const code = (error as {code?: string})?.code || '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    throw new Error('GOOGLE_POPUP_CLOSED');
+  }
+  if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported'
+  ) {
+    throw new Error('GOOGLE_POPUP_BLOCKED');
+  }
+  if (code === 'auth/internal-error' && isRunningInsideIframe()) {
+    throw new Error('GOOGLE_POPUP_BLOCKED');
+  }
+  if (code === 'auth/operation-not-allowed') {
+    throw new Error('GOOGLE_AUTH_DISABLED');
+  }
+  if (code === 'auth/user-disabled') {
+    throw new Error('ACCOUNT_OR_CAFE_SUSPENDED');
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/user-not-found'
+  ) {
+    throw new Error('INVALID_CREDENTIALS');
+  }
+  throw error;
+}
+
 export async function signInWithGoogle(): Promise<UserAccount | null> {
-  return runWithGoogleFlowLock(async () => {
+  return runWithAuthFlowLock(async () => {
     const provider = buildGoogleProvider();
     let credential: UserCredential;
     try {
@@ -650,16 +795,13 @@ export async function signInWithGoogle(): Promise<UserAccount | null> {
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
+        if (isRunningInsideIframe()) {
+          throw new Error('GOOGLE_POPUP_BLOCKED');
+        }
         await signInWithRedirect(auth, provider);
         return null;
       }
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        throw new Error('GOOGLE_POPUP_CLOSED');
-      }
-      if (code === 'auth/network-request-failed') {
-        throw error;
-      }
-      throw new Error('INVALID_CREDENTIALS');
+      mapGoogleProviderError(error);
     }
 
     return finishGoogleCredential(credential);
@@ -670,16 +812,12 @@ export function consumeGoogleRedirectResult(): Promise<UserAccount | null> {
   if (cachedRedirectPromise) {
     return cachedRedirectPromise;
   }
-  cachedRedirectPromise = runWithGoogleFlowLock(async () => {
+  cachedRedirectPromise = runWithAuthFlowLock(async () => {
     let result: UserCredential | null = null;
     try {
       result = await getRedirectResult(auth);
     } catch (error) {
-      const code = (error as {code?: string})?.code || '';
-      if (code === 'auth/network-request-failed') {
-        throw error;
-      }
-      throw new Error('INVALID_CREDENTIALS');
+      mapGoogleProviderError(error);
     }
     if (!result) {
       return null;
@@ -724,6 +862,9 @@ export async function linkGoogleAccount(): Promise<AuthProviderSummary> {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      if (isRunningInsideIframe()) {
+        throw new Error('GOOGLE_POPUP_BLOCKED');
+      }
       await linkWithRedirect(currentUser, provider);
       return getAuthProviderSummary(currentUser);
     }

@@ -91,6 +91,7 @@ export function computeExpectedCashForShift(
     if (worker.cafeId && order.cafeId && order.cafeId !== worker.cafeId) continue;
     if (order.dateKey !== dateKey) continue;
     if (order.status !== 'completed') continue;
+    if (order.paymentMethod === 'credit') continue;
     if (worker.shiftId) {
       if (order.shiftId !== worker.shiftId) continue;
     } else if (order.workerUid !== worker.uid) {

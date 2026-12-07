@@ -4,6 +4,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {applyIngredientRuleBatch, ProductRecipePatch} from '../services/productService';
 import {InventoryItem, InventoryUnit, Product, ProductCategory} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {
   calculateYieldPerServing,
@@ -246,8 +247,8 @@ export const ConsumptionRulesSheet: React.FC<ConsumptionRulesSheetProps> = ({
       });
       onApplied(t.products.rulesAppliedSuccess.replace('{count}', String(changed)));
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }
@@ -283,8 +284,8 @@ export const ConsumptionRulesSheet: React.FC<ConsumptionRulesSheetProps> = ({
       });
       onApplied(t.products.rulesAppliedSuccess.replace('{count}', String(changed)));
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

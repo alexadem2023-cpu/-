@@ -20,6 +20,7 @@ import {
   ProductCategory,
   ProductInput,
 } from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {
   calculateRecipeCost,
@@ -52,6 +53,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -90,10 +92,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const handleDeleteProduct = async () => {
     if (!adminUser || !deleteTarget) return;
     setBusyDelete(true);
+    setErrorMsg(null);
     try {
       await deleteProduct(adminUser, deleteTarget);
       setDeleteTarget(null);
       showToast(t.products.deletedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+      setDeleteTarget(null);
     } finally {
       setBusyDelete(false);
     }
@@ -163,6 +169,15 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-200"
         >
           {feedback}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
         </div>
       )}
 

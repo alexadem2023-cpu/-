@@ -46,6 +46,7 @@ import {
   downloadCsvFile,
   downloadHtmlReportFile,
 } from '../utils/reports';
+import {mapAppError} from '../utils/authErrors';
 import {formatQty, getTodayDateKey} from '../utils/units';
 
 interface ReportsPageProps {
@@ -87,6 +88,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const workerAccounts = useMemo(
     () => workers.filter((w) => w.role === 'worker'),
@@ -122,6 +124,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const monthKeys = getMonthKeysInRange(start, end);
 
     setLoading(true);
+    setErrorMsg(null);
     try {
       const [ords, sums, exps, mvs, paidSlips, attRecs] = await Promise.all([
         fetchOrdersForReportRange({
@@ -144,10 +147,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       setMovements(mvs);
       setPaidPayroll(paidSlips);
       setAttendanceRecords(attRecs);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoading(false);
     }
-  }, [cafeId, fromDate, toDate, workerFilter, shiftFilter, attendanceMonth]);
+  }, [cafeId, fromDate, toDate, workerFilter, shiftFilter, attendanceMonth, t]);
 
   useEffect(() => {
     void loadReportBundle();
@@ -156,9 +161,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const handleRebuildSummaries = async () => {
     if (!user || user.role !== 'admin' || rebuilding) return;
     setRebuilding(true);
+    setErrorMsg(null);
     try {
       await rebuildDailySummaries(user);
       await loadReportBundle();
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setRebuilding(false);
     }
@@ -288,6 +296,15 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="no-print rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {/* Filters Card */}
       <section className="no-print rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 space-y-3">

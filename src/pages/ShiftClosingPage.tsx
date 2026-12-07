@@ -11,6 +11,7 @@ import {useSettings} from '../contexts/SettingsContext';
 import {fetchOrdersForReportRange} from '../services/orderService';
 import {adminUpdateShiftClosing} from '../services/shiftClosingService';
 import {CafeAttendanceSettings, Order, ShiftClosing} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime} from '../utils/formatters';
 import {getTodayDateKey, roundTND} from '../utils/units';
 
@@ -40,6 +41,7 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [historicalOrders, setHistoricalOrders] = useState<Order[]>([]);
   const [loadedHistoricalRange, setLoadedHistoricalRange] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const cafeId = user?.cafeId || '';
   const todayKey = getTodayDateKey();
@@ -67,6 +69,7 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
       return;
     }
     let cancelled = false;
+    setFetchError(null);
     void fetchOrdersForReportRange({
       cafeId,
       startDateKey: historicalRange.minDate,
@@ -78,15 +81,16 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
           setLoadedHistoricalRange(historicalRangeKey);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setLoadedHistoricalRange(null);
+          setFetchError(mapAppError(err, t));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [cafeId, historicalRange, historicalRangeKey]);
+  }, [cafeId, historicalRange, historicalRangeKey, t]);
 
   const mergedOrders = useMemo(() => {
     const map = new Map<string, Order>();
@@ -121,6 +125,7 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
       const matching = mergedOrders.filter(
         (o) =>
           o.status === 'completed' &&
+          o.paymentMethod !== 'credit' &&
           o.dateKey === c.dateKey &&
           (c.shiftId ? o.shiftId === c.shiftId : o.workerUid === c.workerUid)
       );
@@ -181,12 +186,7 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
       setFeedback(t.shiftClosings.updatedSuccess);
       window.setTimeout(() => setFeedback(null), 3500);
     } catch (err) {
-      const code = err instanceof Error ? err.message : '';
-      if (code === 'REASON_REQUIRED') {
-        setEditError(t.shiftClosings.reasonRequiredError);
-      } else {
-        setEditError(t.auth.errors.unknown);
-      }
+      setEditError(mapAppError(err, t));
     } finally {
       setSavingEdit(false);
     }
@@ -222,6 +222,15 @@ export const ShiftClosingPage: React.FC<ShiftClosingPageProps> = ({
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{feedback}</span>
+        </div>
+      )}
+
+      {fetchError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {fetchError}
         </div>
       )}
 

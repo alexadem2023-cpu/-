@@ -53,6 +53,8 @@ const BACKUP_CAFE_COLLECTIONS = [
   'dailySummaries',
   'shiftClosings',
   'notifications',
+  'customers',
+  'customerTransactions',
   'auditLog',
 ] as const;
 

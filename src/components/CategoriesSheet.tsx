@@ -1,7 +1,8 @@
 import {Plus, Trash2} from 'lucide-react';
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {useSettings} from '../contexts/SettingsContext';
 import {CategoryInput, ProductCategory} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {BottomSheet} from './BottomSheet';
 
@@ -25,7 +26,13 @@ export const CategoriesSheet: React.FC<CategoriesSheetProps> = ({
   const [nameEn, setNameEn] = useState('');
   const [nameFr, setNameFr] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [busyDeleteId, setBusyDeleteId] = useState<string | null>(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+  }, [open]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,10 +53,22 @@ export const CategoriesSheet: React.FC<CategoriesSheetProps> = ({
       setNameAr('');
       setNameEn('');
       setNameFr('');
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (cat: ProductCategory) => {
+    setError('');
+    setBusyDeleteId(cat.id);
+    try {
+      await onDelete(cat);
+    } catch (err) {
+      setError(mapAppError(err, t));
+    } finally {
+      setBusyDeleteId(null);
     }
   };
 
@@ -128,9 +147,10 @@ export const CategoriesSheet: React.FC<CategoriesSheetProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => void onDelete(cat)}
+                  disabled={busyDeleteId === cat.id}
+                  onClick={() => void handleDelete(cat)}
                   aria-label={t.common.delete}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

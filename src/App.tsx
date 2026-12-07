@@ -9,6 +9,7 @@ import {useAdminAttendance} from './hooks/useAttendance';
 import {useAdvances} from './hooks/useAdvances';
 import {useCafeSettings} from './hooks/useCafeSettings';
 import {useAdminCancelRequests} from './hooks/useCancelRequests';
+import {useCustomers, useCustomerTransactions} from './hooks/useCustomers';
 import {useDashboardFinancials} from './hooks/useDailySummaries';
 import {
   useAutoSyncRecurring,
@@ -51,6 +52,9 @@ const AttendancePage = lazy(() =>
 );
 const AuditLogPage = lazy(() =>
   import('./pages/AuditLogPage').then((m) => ({default: m.AuditLogPage}))
+);
+const CustomersDebtPage = lazy(() =>
+  import('./pages/CustomersDebtPage').then((m) => ({default: m.CustomersDebtPage}))
 );
 const ExpensesPage = lazy(() =>
   import('./pages/ExpensesPage').then((m) => ({default: m.ExpensesPage}))
@@ -111,6 +115,11 @@ const AdminShell: React.FC = () => {
   } = useAdvances(isAdmin ? 'admin' : undefined, user?.uid, user?.cafeId);
 
   const {closings: shiftClosings, loading: closingsLoading} = useAdminShiftClosings(
+    user?.cafeId,
+    isAdmin
+  );
+  const {customers, loading: customersLoading} = useCustomers(user?.cafeId, isAdmin);
+  const {transactions: customerTransactions} = useCustomerTransactions(
     user?.cafeId,
     isAdmin
   );
@@ -200,6 +209,11 @@ const AdminShell: React.FC = () => {
     return shiftClosings.filter((c) => Math.abs(c.difference) > threshold).length;
   }, [shiftClosings, cafeSettings.shiftClosingDiffThreshold]);
 
+  const indebtedCustomersCount = useMemo(
+    () => customers.filter((c) => c.currentDebt > 0.001).length,
+    [customers]
+  );
+
   const handleRebuildSummaries = async () => {
     if (!user || !isAdmin) return;
     await rebuildDailySummaries(user);
@@ -220,6 +234,7 @@ const AdminShell: React.FC = () => {
       forgotCheckoutCount={forgotCheckoutRecords.length}
       pendingAdvanceRequestsCount={pendingAdvanceRequestsCount}
       flaggedShiftClosingsCount={flaggedShiftClosingsCount}
+      indebtedCustomersCount={indebtedCustomersCount}
       notifications={notifications}
       unreadNotificationsCount={unreadNotificationsCount}
     >
@@ -237,6 +252,7 @@ const AdminShell: React.FC = () => {
           advances={advances}
           advanceRequests={advanceRequests}
           shiftClosings={shiftClosings}
+          customers={customers}
           dashboardMetrics={dashboardMetrics}
           onRebuildSummaries={handleRebuildSummaries}
           onNavigate={setActiveTab}
@@ -247,6 +263,9 @@ const AdminShell: React.FC = () => {
           products={products}
           categories={categories}
           inventoryItems={inventoryItems}
+          customers={customers}
+          cafeSettings={cafeSettings}
+          onOpenCustomers={() => setActiveTab('customers')}
           loading={productsLoading}
           error={productsError || categoriesError || inventoryError}
         />
@@ -283,6 +302,14 @@ const AdminShell: React.FC = () => {
       {activeTab === 'settings' && <SettingsPanel cafeSettings={cafeSettings} />}
 
       <Suspense fallback={lazyFallback}>
+        {activeTab === 'customers' && (
+          <CustomersDebtPage
+            customers={customers}
+            transactions={customerTransactions}
+            cafeSettings={cafeSettings}
+            loading={customersLoading}
+          />
+        )}
         {activeTab === 'shiftClosings' && (
           <ShiftClosingPage
             closings={shiftClosings}

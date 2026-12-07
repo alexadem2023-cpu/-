@@ -35,6 +35,7 @@ import {
   RecurringExpense,
 } from '../types/models';
 import {getCurrentMonthKey} from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {getTodayDateKey, roundTND} from '../utils/units';
 
@@ -83,6 +84,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [receiptStatusNote, setReceiptStatusNote] = useState<string | null>(null);
   const [savingExpense, setSavingExpense] = useState(false);
+  const [expenseSheetError, setExpenseSheetError] = useState<string | null>(null);
 
   // Delete Expense Sheet
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
@@ -100,6 +102,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const [recSupplier, setRecSupplier] = useState('');
   const [recActive, setRecActive] = useState(true);
   const [savingRec, setSavingRec] = useState(false);
+  const [recSheetError, setRecSheetError] = useState<string | null>(null);
   const [deleteRecTarget, setDeleteRecTarget] = useState<RecurringExpense | null>(null);
   const [deletingRec, setDeletingRec] = useState(false);
 
@@ -110,6 +113,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const [catEn, setCatEn] = useState('');
   const [catFr, setCatFr] = useState('');
   const [savingCat, setSavingCat] = useState(false);
+  const [catSheetError, setCatSheetError] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -138,12 +142,12 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       setExpensesList(res.items);
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingExpenses(false);
     }
-  }, [cafeId, monthFilter, categoryFilter, t.auth.errors.unknown]);
+  }, [cafeId, monthFilter, categoryFilter, t]);
 
   useEffect(() => {
     void loadExpensesFirstPage();
@@ -152,6 +156,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const handleLoadMore = async () => {
     if (!cafeId || !hasMore || loadingMore) return;
     setLoadingMore(true);
+    setErrorMsg(null);
     try {
       const res = await fetchExpensesPage({
         cafeId,
@@ -167,6 +172,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       });
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingMore(false);
     }
@@ -207,7 +214,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setExpReceiptUrl('');
     setExpReason('');
     setReceiptStatusNote(null);
-    setErrorMsg(null);
+    setExpenseSheetError(null);
     setExpenseSheetOpen(true);
   };
 
@@ -221,7 +228,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setExpReceiptUrl(exp.receiptUrl);
     setExpReason('');
     setReceiptStatusNote(null);
-    setErrorMsg(null);
+    setExpenseSheetError(null);
     setExpenseSheetOpen(true);
   };
 
@@ -252,16 +259,16 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     const cat = categories.find((c) => c.id === expCategoryId);
     const amt = roundTND(Number(expAmount || '0'));
     if (!cat || !Number.isFinite(amt) || amt <= 0) {
-      setErrorMsg(t.common.requiredField);
+      setExpenseSheetError(t.common.requiredField);
       return;
     }
     if (editingExpense && expReason.trim().length < 2) {
-      setErrorMsg(t.expenses.reasonRequiredError);
+      setExpenseSheetError(t.expenses.reasonRequiredError);
       return;
     }
 
     setSavingExpense(true);
-    setErrorMsg(null);
+    setExpenseSheetError(null);
     try {
       const input = {
         amount: amt,
@@ -280,8 +287,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       }
       setExpenseSheetOpen(false);
       await loadExpensesFirstPage();
-    } catch {
-      setErrorMsg(t.auth.errors.unknown);
+    } catch (err) {
+      setExpenseSheetError(mapAppError(err, t));
     } finally {
       setSavingExpense(false);
     }
@@ -302,8 +309,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       setDeleteReason('');
       showToast(t.expenses.deletedSuccess);
       await loadExpensesFirstPage();
-    } catch {
-      setDeleteError(t.auth.errors.unknown);
+    } catch (err) {
+      setDeleteError(mapAppError(err, t));
     } finally {
       setDeletingExpense(false);
     }
@@ -312,6 +319,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const handleSyncRecurringNow = async () => {
     if (!adminUser) return;
     setSyncingRecurring(true);
+    setErrorMsg(null);
     try {
       const targetMonth = monthFilter || getCurrentMonthKey();
       await syncMonthlyRecurringExpenses({
@@ -322,6 +330,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       });
       showToast(t.expenses.syncRecurringDone);
       await loadExpensesFirstPage();
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setSyncingRecurring(false);
     }
@@ -330,6 +340,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const handleSeedExpensesDemo = async () => {
     if (!adminUser) return;
     setSeedingDemo(true);
+    setErrorMsg(null);
     try {
       await seedExpensesDemoData({
         adminUser,
@@ -337,6 +348,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       });
       showToast(t.expenses.seedDemoDone);
       await loadExpensesFirstPage();
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setSeedingDemo(false);
     }
@@ -350,6 +363,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setRecCategoryId(visibleCategories[0]?.id || categories[0]?.id || '');
     setRecSupplier('');
     setRecActive(true);
+    setRecSheetError(null);
     setRecSheetOpen(true);
   };
 
@@ -361,6 +375,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setRecCategoryId(rec.categoryId);
     setRecSupplier(rec.supplier);
     setRecActive(rec.isActive);
+    setRecSheetError(null);
     setRecSheetOpen(true);
   };
 
@@ -369,9 +384,13 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     if (!adminUser) return;
     const cat = categories.find((c) => c.id === recCategoryId);
     const amt = roundTND(Number(recAmount || '0'));
-    if (!cat || !recTitle.trim() || !Number.isFinite(amt) || amt <= 0) return;
+    if (!cat || !recTitle.trim() || !Number.isFinite(amt) || amt <= 0) {
+      setRecSheetError(t.common.requiredField);
+      return;
+    }
 
     setSavingRec(true);
+    setRecSheetError(null);
     try {
       const input = {
         title: recTitle,
@@ -388,6 +407,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       }
       setRecSheetOpen(false);
       showToast(t.expenses.recurringSavedSuccess);
+    } catch (err) {
+      setRecSheetError(mapAppError(err, t));
     } finally {
       setSavingRec(false);
     }
@@ -399,24 +420,33 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       categories.find((c) => c.id === rec.categoryId) ||
       categories[0];
     if (!cat) return;
-    await updateRecurringExpense(adminUser, rec, cat, {
-      title: rec.title,
-      amount: rec.amount,
-      dayOfMonth: rec.dayOfMonth,
-      categoryId: rec.categoryId,
-      supplier: rec.supplier,
-      isActive: !rec.isActive,
-    });
-    showToast(t.expenses.recurringSavedSuccess);
+    setErrorMsg(null);
+    try {
+      await updateRecurringExpense(adminUser, rec, cat, {
+        title: rec.title,
+        amount: rec.amount,
+        dayOfMonth: rec.dayOfMonth,
+        categoryId: rec.categoryId,
+        supplier: rec.supplier,
+        isActive: !rec.isActive,
+      });
+      showToast(t.expenses.recurringSavedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+    }
   };
 
   const handleConfirmDeleteRecurring = async () => {
     if (!adminUser || !deleteRecTarget) return;
     setDeletingRec(true);
+    setErrorMsg(null);
     try {
       await deleteRecurringExpense(adminUser, deleteRecTarget);
       setDeleteRecTarget(null);
       showToast(t.expenses.recurringDeletedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+      setDeleteRecTarget(null);
     } finally {
       setDeletingRec(false);
     }
@@ -427,6 +457,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setCatAr('');
     setCatEn('');
     setCatFr('');
+    setCatSheetError(null);
     setCatSheetOpen(true);
   };
 
@@ -435,6 +466,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setCatAr(cat.nameAr);
     setCatEn(cat.nameEn);
     setCatFr(cat.nameFr);
+    setCatSheetError(null);
     setCatSheetOpen(true);
   };
 
@@ -442,6 +474,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     e.preventDefault();
     if (!adminUser || !catAr.trim()) return;
     setSavingCat(true);
+    setCatSheetError(null);
     try {
       const input = {
         nameAr: catAr.trim(),
@@ -461,6 +494,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       }
       setCatSheetOpen(false);
       showToast(t.expenses.categorySavedSuccess);
+    } catch (err) {
+      setCatSheetError(mapAppError(err, t));
     } finally {
       setSavingCat(false);
     }
@@ -468,14 +503,19 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
 
   const handleToggleCategoryHidden = async (cat: ExpenseCategory) => {
     if (!adminUser) return;
-    await updateExpenseCategory(adminUser, cat, {
-      nameAr: cat.nameAr,
-      nameEn: cat.nameEn,
-      nameFr: cat.nameFr,
-      sortOrder: cat.sortOrder,
-      isHidden: !cat.isHidden,
-    });
-    showToast(t.expenses.categorySavedSuccess);
+    setErrorMsg(null);
+    try {
+      await updateExpenseCategory(adminUser, cat, {
+        nameAr: cat.nameAr,
+        nameEn: cat.nameEn,
+        nameFr: cat.nameFr,
+        sortOrder: cat.sortOrder,
+        isHidden: !cat.isHidden,
+      });
+      showToast(t.expenses.categorySavedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+    }
   };
 
   return (
@@ -908,6 +948,11 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         onClose={() => setExpenseSheetOpen(false)}
       >
         <form onSubmit={(e) => void handleSaveExpense(e)} className="space-y-3.5">
+          {expenseSheetError && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {expenseSheetError}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
@@ -1112,6 +1157,11 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         onClose={() => setRecSheetOpen(false)}
       >
         <form onSubmit={(e) => void handleSaveRecurring(e)} className="space-y-3.5">
+          {recSheetError && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {recSheetError}
+            </div>
+          )}
           <div className="space-y-1">
             <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
               {t.expenses.recurringTitleLabel}
@@ -1259,6 +1309,11 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         onClose={() => setCatSheetOpen(false)}
       >
         <form onSubmit={(e) => void handleSaveCategory(e)} className="space-y-3.5">
+          {catSheetError && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {catSheetError}
+            </div>
+          )}
           <div className="space-y-1">
             <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
               {t.expenses.categoryNameArLabel}

@@ -60,9 +60,12 @@ export const LoginPage: React.FC = () => {
     bootstrapRetrying,
     forcedReason,
     googleRedirectError,
+    sessionError,
     clearForcedReason,
     clearGoogleRedirectError,
+    clearSessionError,
     refreshBootstrapStatus,
+    refreshSession,
   } = useAuth();
 
   const [loginMode, setLoginMode] = useState<'cafe' | 'owner'>('cafe');
@@ -126,28 +129,50 @@ export const LoginPage: React.FC = () => {
     setLanguage(order[(idx + 1) % order.length]);
   };
 
+  const isCredentialFailure = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : '';
+    const code = (err as {code?: string})?.code || '';
+    return (
+      msg === 'INVALID_CREDENTIALS' ||
+      msg === 'NOT_OWNER' ||
+      msg === 'INVALID_OWNER_EMAIL' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    );
+  };
+
   useEffect(() => {
     if (!googleRedirectError) return;
-    const msg = googleRedirectError instanceof Error ? googleRedirectError.message : '';
-    if (msg !== 'GOOGLE_POPUP_CLOSED') {
+    if (isCredentialFailure(googleRedirectError)) {
       recordFailedAttempt();
     }
     setError(mapAuthError(googleRedirectError, t));
     clearGoogleRedirectError();
   }, [googleRedirectError, clearGoogleRedirectError, t]);
 
+  useEffect(() => {
+    if (!sessionError) return;
+    setError(mapAuthError(sessionError, t));
+    clearSessionError();
+  }, [sessionError, clearSessionError, t]);
+
   const handleCafeLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     clearForcedReason();
+    clearSessionError();
     if (checkThrottleLock()) return;
     setSubmitting(true);
     try {
       await signInWithUsername(username, password, cafeCode);
       clearThrottle();
       setLockSecondsLeft(0);
+      await refreshSession();
     } catch (err) {
-      recordFailedAttempt();
+      if (isCredentialFailure(err)) {
+        recordFailedAttempt();
+      }
       setError(mapAuthError(err, t));
     } finally {
       setSubmitting(false);
@@ -158,6 +183,7 @@ export const LoginPage: React.FC = () => {
     setError('');
     clearForcedReason();
     clearGoogleRedirectError();
+    clearSessionError();
     if (checkThrottleLock()) return;
     setGoogleLoading(true);
     try {
@@ -165,10 +191,10 @@ export const LoginPage: React.FC = () => {
       if (account) {
         clearThrottle();
         setLockSecondsLeft(0);
+        await refreshSession();
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg !== 'GOOGLE_POPUP_CLOSED') {
+      if (isCredentialFailure(err)) {
         recordFailedAttempt();
       }
       setError(mapAuthError(err, t));
@@ -181,14 +207,18 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setError('');
     clearForcedReason();
+    clearSessionError();
     if (checkThrottleLock()) return;
     setSubmitting(true);
     try {
       await signInAsOwner(ownerEmail, password);
       clearThrottle();
       setLockSecondsLeft(0);
+      await refreshSession();
     } catch (err) {
-      recordFailedAttempt();
+      if (isCredentialFailure(err)) {
+        recordFailedAttempt();
+      }
       setError(mapAuthError(err, t));
     } finally {
       setSubmitting(false);
@@ -198,6 +228,8 @@ export const LoginPage: React.FC = () => {
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    clearForcedReason();
+    clearSessionError();
     if (cafeName.trim().length < 1) {
       setError(t.auth.errors.invalidCafeName);
       return;
@@ -220,6 +252,7 @@ export const LoginPage: React.FC = () => {
         phone,
       });
       await refreshBootstrapStatus();
+      await refreshSession();
     } catch (err) {
       if (err instanceof Error && err.message === 'ALREADY_BOOTSTRAPPED') {
         await refreshBootstrapStatus();
@@ -462,6 +495,9 @@ export const LoginPage: React.FC = () => {
                       {googleLoading ? t.auth.googleSigningIn : t.auth.googleSignInButton}
                     </span>
                   </button>
+                  <p className="text-[11px] leading-relaxed text-stone-500 dark:text-stone-400 text-center">
+                    {t.auth.googleAdminHint}
+                  </p>
                 </div>
               ) : (
                 <form onSubmit={(e) => void handleOwnerLogin(e)} className="space-y-4">

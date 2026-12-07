@@ -6,6 +6,7 @@ import {
   SupplyInput,
   WasteInput,
 } from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatQty, getTodayDateKey} from '../utils/units';
 import {BottomSheet} from './BottomSheet';
 
@@ -104,8 +105,8 @@ export const StockActionSheet: React.FC<StockActionSheetProps> = ({
         });
       }
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

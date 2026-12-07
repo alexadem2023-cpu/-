@@ -31,6 +31,7 @@ import {
   getEffectiveLateMinutes,
   getEffectiveWorkedMinutes,
 } from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 
 interface WorkerAttendancePageProps {
   shift: Shift | null;
@@ -148,7 +149,7 @@ export const WorkerAttendancePage: React.FC<WorkerAttendancePageProps> = ({
       ) {
         setErrorMsg(t.attendance.syncPermissionError);
       } else {
-        setErrorMsg(t.auth.errors.unknown);
+        setErrorMsg(mapAppError(err, t));
       }
     } finally {
       setSubmitting(false);

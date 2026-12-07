@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {useSettings} from '../contexts/SettingsContext';
 import {UserAccount} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {BottomSheet} from './BottomSheet';
 
 interface ResetPasswordSheetProps {
@@ -46,7 +47,7 @@ export const ResetPasswordSheet: React.FC<ResetPasswordSheetProps> = ({
       if (msg === 'CLOUD_FUNCTION_REQUIRED') {
         setError(t.workers.passwordResetRequiresFunction);
       } else {
-        setError(t.auth.errors.unknown);
+        setError(mapAppError(err, t));
       }
     } finally {
       setSubmitting(false);

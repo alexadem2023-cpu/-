@@ -57,6 +57,7 @@ export interface TranslationSchema {
     signOutButton: string;
     googleSignInButton: string;
     googleSigningIn: string;
+    googleAdminHint: string;
     orDivider: string;
     setupTitle: string;
     setupSubtitle: string;
@@ -101,6 +102,25 @@ export interface TranslationSchema {
       loginRateLimited: string;
       bootstrapCheckFailed: string;
       googlePopupClosed: string;
+      googlePopupBlocked: string;
+      googleUnauthorizedDomain: string;
+      googleAuthDisabled: string;
+      accountExistsDifferentCredential: string;
+      sessionVerificationFailed: string;
+      permissionDenied: string;
+      transactionConflict: string;
+      quotaExceeded: string;
+      crossTenantDenied: string;
+      noOutstandingDebt: string;
+      invalidPaymentAmount: string;
+      exceedsGlobalCreditLimit: string;
+      orderNotFound: string;
+      alreadyCancelled: string;
+      tooManyIngredients: string;
+      reasonRequired: string;
+      offlineNotAllowed: string;
+      wifiRequired: string;
+      alreadyCheckedIn: string;
     };
   };
   nav: {
@@ -121,6 +141,7 @@ export interface TranslationSchema {
     expenses: string;
     reports: string;
     shiftClosings: string;
+    customers: string;
     ownerCafes: string;
     home: string;
     more: string;
@@ -165,6 +186,9 @@ export interface TranslationSchema {
     shiftClosingDiffAlertTitle: string;
     offlineOrdersRebuildHint: string;
     rebuildNowAction: string;
+    totalCustomerDebts: string;
+    indebtedCustomersCount: string;
+    quickCustomersAction: string;
   };
   workers: {
     title: string;
@@ -399,6 +423,25 @@ export interface TranslationSchema {
     materialsAvailableBadge: string;
     materialsMinThresholdPrefix: string;
     dataSyncError: string;
+    paymentMethodLabel: string;
+    payCashOption: string;
+    payCreditOption: string;
+    confirmCreditOrder: string;
+    selectCustomerLabel: string;
+    searchCustomerPlaceholder: string;
+    noActiveCustomersHint: string;
+    currentDebtShort: string;
+    creditLimitShort: string;
+    availableCreditShort: string;
+    creditLimitExceededError: string;
+    creditRequiresOnlineError: string;
+    creditCustomerRequiredError: string;
+    creditZeroAmountError: string;
+    customerBlockedError: string;
+    creditSaleBadge: string;
+    cashSaleBadge: string;
+    quickAddCustomerButton: string;
+    orderSplitCreditError: string;
   };
   orders: {
     title: string;
@@ -420,6 +463,10 @@ export interface TranslationSchema {
     emptyDesc: string;
     byWorkerLabel: string;
     cancelReasonPrefix: string;
+    cashBadge: string;
+    creditBadge: string;
+    customerLabel: string;
+    creditCancelledRestored: string;
   };
   cancellations: {
     title: string;
@@ -509,6 +556,11 @@ export interface TranslationSchema {
       CREATE_ADMIN_INVITE: string;
       CANCEL_ADMIN_INVITE: string;
       CLAIM_ADMIN_INVITE: string;
+      CREATE_CUSTOMER: string;
+      UPDATE_CUSTOMER: string;
+      DELETE_CUSTOMER: string;
+      CUSTOMER_DEBT_PAYMENT: string;
+      UPDATE_CREDIT_SETTINGS: string;
     };
   };
   attendance: {
@@ -1077,6 +1129,75 @@ export interface TranslationSchema {
       copyCredentialsButton: string;
       credentialsCopied: string;
     };
+  customers: {
+    title: string;
+    subtitle: string;
+    workerSubtitle: string;
+    searchPlaceholder: string;
+    filterIndebted: string;
+    filterAll: string;
+    filterNearLimit: string;
+    addCustomer: string;
+    editCustomer: string;
+    deleteCustomer: string;
+    deleteConfirmTitle: string;
+    deleteConfirmDesc: string;
+    hasDebtDeleteError: string;
+    totalDebtKpi: string;
+    indebtedCountKpi: string;
+    totalCustomersKpi: string;
+    nearOrOverLimitKpi: string;
+    fullNameLabel: string;
+    fullNamePlaceholder: string;
+    phoneLabel: string;
+    phonePlaceholder: string;
+    noteLabel: string;
+    notePlaceholder: string;
+    creditLimitLabel: string;
+    creditLimitHint: string;
+    statusLabel: string;
+    statusActive: string;
+    statusBlocked: string;
+    currentDebtLabel: string;
+    availableCreditLabel: string;
+    utilizationLabel: string;
+    totalCreditSalesLabel: string;
+    totalPaidLabel: string;
+    recordPaymentButton: string;
+    paymentTitle: string;
+    paymentAmountLabel: string;
+    paymentFullButton: string;
+    paymentNoteLabel: string;
+    paymentNotePlaceholder: string;
+    paymentConfirmButton: string;
+    paymentSuccess: string;
+    historyButton: string;
+    historyTitle: string;
+    noHistory: string;
+    txTypeCreditSale: string;
+    txTypePayment: string;
+    txTypeCreditCancel: string;
+    balanceAfterLabel: string;
+    ceilingSettingsTitle: string;
+    ceilingSettingsDesc: string;
+    defaultLimitLabel: string;
+    maxCapLabel: string;
+    maxCapHint: string;
+    saveCeilingSettings: string;
+    ceilingSettingsSaved: string;
+    exceedsMaxCapError: string;
+    nearLimitBadge: string;
+    atLimitBadge: string;
+    blockedBadge: string;
+    createdSuccess: string;
+    updatedSuccess: string;
+    deletedSuccess: string;
+    emptyIndebtedTitle: string;
+    emptyIndebtedDesc: string;
+    emptyAllTitle: string;
+    emptyAllDesc: string;
+    workerManageAction: string;
+  };
   }
 
 export const ar: TranslationSchema = {
@@ -1138,6 +1259,7 @@ export const ar: TranslationSchema = {
     signOutButton: 'تسجيل الخروج',
     googleSignInButton: 'الدخول بحساب جوجل (للمدراء)',
     googleSigningIn: 'جاري التحقق عبر جوجل...',
+    googleAdminHint: 'للمدراء المدعوين عبر جوجل أو بعد ربط حساب جوجل من الإعدادات. للمدير المُسجَّل مسبقاً: ادخل باسم المستخدم وكلمة المرور أعلاه.',
     orDivider: 'أو',
     setupTitle: 'إعداد المقهى وحساب المدير الأول',
     setupSubtitle: 'إعداد لمرة واحدة عند تشغيل النظام لأول مرة',
@@ -1182,6 +1304,25 @@ export const ar: TranslationSchema = {
       loginRateLimited: 'تم تجاوز 5 محاولات دخول فاشلة. يرجى الانتظار {seconds} ثانية.',
       bootstrapCheckFailed: 'تعذّر التحقق من حالة النظام، حاول مجدداً',
       googlePopupClosed: 'تم إغلاق نافذة تسجيل الدخول عبر جوجل قبل الإكمال.',
+      googlePopupBlocked: 'تم حظر نافذة جوجل المنبثقة. اسمح بالنوافذ المنبثقة أو افتح التطبيق في تبويب مستقل وحاول مجدداً.',
+      googleUnauthorizedDomain: 'نطاق التطبيق غير مضاف في النطاقات المعتمدة (Authorized domains) في إعدادات Firebase Authentication.',
+      googleAuthDisabled: 'يرجى تفعيل تسجيل الدخول عبر Google من لوحة تحكم Firebase Authentication أولاً.',
+      accountExistsDifferentCredential: 'هذا البريد مرتبط بطريقة دخول أخرى. ادخل بكلمة المرور ثم اربط حساب جوجل من الإعدادات.',
+      sessionVerificationFailed: 'تعذر التحقق من بيانات حسابك من الخادم. تحقق من الاتصال وحاول مجدداً.',
+      permissionDenied: 'ليس لديك صلاحية تنفيذ هذه العملية أو تعذر التحقق من الصلاحيات.',
+      transactionConflict: 'تعارض تزامن البيانات أثناء الحفظ. يرجى المحاولة مجدداً.',
+      quotaExceeded: 'تم تجاوز حد الطلبات المسموح مؤقتاً. يرجى المحاولة بعد قليل.',
+      crossTenantDenied: 'عملية غير مصرح بها خارج نطاق المقهى.',
+      noOutstandingDebt: 'لا يوجد دين قائم لهذا الحريف.',
+      invalidPaymentAmount: 'يرجى إدخال مبلغ سداد صحيح أكبر من صفر.',
+      exceedsGlobalCreditLimit: 'سقف الحريف يتجاوز الحد الأقصى العام المحدد في الإعدادات.',
+      orderNotFound: 'تعذر العثور على الطلب أو طلب الإلغاء.',
+      alreadyCancelled: 'هذا الطلب ملغى مسبقاً أو لم يعد مكتملاً.',
+      tooManyIngredients: 'عدد المواد الخام في العملية يتجاوز الحد الأقصى للمعاملة الواحدة (8 مواد). قسّم العملية.',
+      reasonRequired: 'يرجى كتابة سبب واضح (حرفان على الأقل).',
+      offlineNotAllowed: 'تتطلب هذه العملية اتصالاً فعلياً بالإنترنت.',
+      wifiRequired: 'يرجى الاتصال بشبكة الواي فاي المعتمدة للمقهى.',
+      alreadyCheckedIn: 'تم تسجيل حضورك مسبقاً لوردية نشطة.',
     },
   },
   nav: {
@@ -1202,6 +1343,7 @@ export const ar: TranslationSchema = {
     expenses: 'المصروفات',
     reports: 'التقارير',
     shiftClosings: 'إغلاق الورديات',
+    customers: 'الحرفاء والديون',
     ownerCafes: 'إدارة المقاهي',
     home: 'حسابي',
     more: 'المزيد',
@@ -1246,6 +1388,9 @@ export const ar: TranslationSchema = {
     shiftClosingDiffAlertTitle: 'تنبيه فرق في إغلاق الوردية',
     offlineOrdersRebuildHint: 'توجد طلبات مسجلة دون اتصال؛ يوصى بإعادة بناء الملخص اليومي عند عودة الإنترنت.',
     rebuildNowAction: 'إعادة البناء',
+    totalCustomerDebts: 'ديون الحرفاء القائمة',
+    indebtedCustomersCount: 'حرفاء مديونون',
+    quickCustomersAction: 'الحرفاء والديون',
   },
   workers: {
     title: 'إدارة العمال',
@@ -1480,10 +1625,29 @@ export const ar: TranslationSchema = {
     materialsAvailableBadge: 'متوفر',
     materialsMinThresholdPrefix: 'الحد الأدنى:',
     dataSyncError: 'تعذّر تحميل أو مزامنة البيانات. تحقق من الاتصال وصلاحيات الحساب.',
+    paymentMethodLabel: 'طريقة الدفع',
+    payCashOption: 'نقداً',
+    payCreditOption: 'بالآجل (دين)',
+    confirmCreditOrder: 'تأكيد بالآجل (دين)',
+    selectCustomerLabel: 'اختر الحريف',
+    searchCustomerPlaceholder: 'ابحث باسم الحريف أو رقم الهاتف...',
+    noActiveCustomersHint: 'لا يوجد حرفاء مفعّلون حالياً. أضف حريفاً من قائمة الحرفاء أولاً.',
+    currentDebtShort: 'الدين الحالي',
+    creditLimitShort: 'سقف الدين',
+    availableCreditShort: 'المتاح',
+    creditLimitExceededError: 'تجاوز سقف التدين المسموح لهذا الحريف.',
+    creditRequiresOnlineError: 'الدفع بالآجل يتطلب اتصالاً بالإنترنت للتحقق من سقف التدين.',
+    creditCustomerRequiredError: 'يرجى اختيار الحريف لإتمام الدفع بالآجل.',
+    creditZeroAmountError: 'لا يمكن تسجيل طلب بالآجل بمبلغ 0 د.ت.',
+    customerBlockedError: 'تم إيقاف الدفع بالآجل لهذا الحريف.',
+    creditSaleBadge: 'بالآجل',
+    cashSaleBadge: 'نقداً',
+    quickAddCustomerButton: 'حريف جديد',
+    orderSplitCreditError: 'الطلب بالآجل يتجاوز الحد المسموح به في عملية واحدة. قلل عدد الأصناف أو قسّم الطلب.',
   },
   orders: {
     title: 'الطلبات',
-    subtitle: 'سجل الطلبات النقدية اليومية والسابقة',
+    subtitle: 'سجل الطلبات النقدية وبالآجل اليومية والسابقة',
     filterAll: 'الكل',
     filterCompleted: 'مكتملة',
     filterCancelled: 'ملغاة',
@@ -1498,9 +1662,13 @@ export const ar: TranslationSchema = {
     stockKeepDeductedOption: 'تم التحضير / مسترجع (الإبقاء على الخصم)',
     stockRestoreOption: 'خطأ قبل التحضير (إرجاع للمخزون)',
     emptyTitle: 'لا توجد طلبات بعد',
-    emptyDesc: 'ستظهر الطلبات النقدية فور تسجيلها من شاشة البيع.',
+    emptyDesc: 'ستظهر الطلبات النقدية وبالآجل فور تسجيلها من شاشة البيع.',
     byWorkerLabel: 'العامل:',
     cancelReasonPrefix: 'سبب الإلغاء:',
+    cashBadge: 'نقداً',
+    creditBadge: 'بالآجل',
+    customerLabel: 'الحريف:',
+    creditCancelledRestored: 'تم خصم مبلغ الطلب الملغى من دين الحريف.',
   },
   cancellations: {
     title: 'طلبات الإلغاء',
@@ -1590,6 +1758,11 @@ export const ar: TranslationSchema = {
       CREATE_ADMIN_INVITE: 'دعوة مدير جديد عبر جوجل',
       CANCEL_ADMIN_INVITE: 'إلغاء دعوة مدير',
       CLAIM_ADMIN_INVITE: 'تفعيل حساب مدير عبر دعوة جوجل',
+      CREATE_CUSTOMER: 'إضافة حريف جديد',
+      UPDATE_CUSTOMER: 'تعديل بيانات وسقف حريف',
+      DELETE_CUSTOMER: 'حذف حساب حريف',
+      CUSTOMER_DEBT_PAYMENT: 'تسجيل دفعة سداد دين حريف',
+      UPDATE_CREDIT_SETTINGS: 'تحديث إعدادات سقف التدين',
     },
   },
   attendance: {
@@ -2157,5 +2330,74 @@ export const ar: TranslationSchema = {
     tempPasswordLabel: 'كلمة المرور المؤقتة:',
     copyCredentialsButton: 'نسخ بيانات الدخول',
     credentialsCopied: 'تم النسخ',
+  },
+  customers: {
+    title: 'الحرفاء والمديونية',
+    subtitle: 'إدارة حسابات الدفع بالآجل، سقف التدين، وقائمة الحرفاء المديونين',
+    workerSubtitle: 'قائمة الحرفاء المديونين وتسجيل دفعات السداد النقدية',
+    searchPlaceholder: 'ابحث باسم الحريف أو الهاتف...',
+    filterIndebted: 'المديونون',
+    filterAll: 'كل الحرفاء',
+    filterNearLimit: 'قريب / عند السقف',
+    addCustomer: 'إضافة حريف',
+    editCustomer: 'تعديل الحريف وسقف الدين',
+    deleteCustomer: 'حذف الحريف',
+    deleteConfirmTitle: 'حذف حساب الحريف',
+    deleteConfirmDesc: 'هل أنت متأكد من حذف هذا الحريف؟ لن يؤثر ذلك على الطلبات المسجلة سابقاً.',
+    hasDebtDeleteError: 'لا يمكن حذف حريف لديه دين قائم. سدّد الدين أولاً أو قم بإيقاف الدين له.',
+    totalDebtKpi: 'إجمالي الديون المستحقة',
+    indebtedCountKpi: 'حرفاء مديونون',
+    totalCustomersKpi: 'إجمالي الحرفاء',
+    nearOrOverLimitKpi: 'قريب / بلغ السقف',
+    fullNameLabel: 'اسم الحريف',
+    fullNamePlaceholder: 'مثال: سامي بن عمار',
+    phoneLabel: 'رقم الهاتف',
+    phonePlaceholder: 'مثال: 22334455',
+    noteLabel: 'ملاحظة',
+    notePlaceholder: 'مثال: زبون يومي، يعمل بالمكتب المجاور...',
+    creditLimitLabel: 'سقف التدين المسموح (د.ت)',
+    creditLimitHint: 'الحد الأقصى للطلب بالآجل لهذا الحريف (0 = ممنوع الدين).',
+    statusLabel: 'حالة الشراء بالآجل',
+    statusActive: 'مفعّل للدين',
+    statusBlocked: 'موقوف عن الدين',
+    currentDebtLabel: 'الدين الحالي',
+    availableCreditLabel: 'الرصيد المتاح',
+    utilizationLabel: 'نسبة الاستهلاك',
+    totalCreditSalesLabel: 'مجموع الآجل',
+    totalPaidLabel: 'إجمالي المسدّد',
+    recordPaymentButton: 'سداد دفعة',
+    paymentTitle: 'تسجيل دفعة سداد نقدية',
+    paymentAmountLabel: 'المبلغ المدفوع نقداً (د.ت)',
+    paymentFullButton: 'سداد كامل الدين',
+    paymentNoteLabel: 'ملاحظة السداد (اختياري)',
+    paymentNotePlaceholder: 'مثال: دفعة نقدية جزئية...',
+    paymentConfirmButton: 'تأكيد استلام المبلغ',
+    paymentSuccess: 'تم تسجيل الدفعة وتحديث دين الحريف بنجاح.',
+    historyButton: 'كشف الحساب',
+    historyTitle: 'سجل حركات الحريف',
+    noHistory: 'لا توجد حركات دين أو سداد مسجلة لهذا الحريف بعد.',
+    txTypeCreditSale: 'شراء بالآجل',
+    txTypePayment: 'دفعة سداد نقدي',
+    txTypeCreditCancel: 'إلغاء طلب بالآجل',
+    balanceAfterLabel: 'الرصيد بعد العملية:',
+    ceilingSettingsTitle: 'إعدادات سقف التدين العام',
+    ceilingSettingsDesc: 'حدّد السقف الافتراضي للحرفاء الجدد، والحد الأقصى المسموح به لأي حريف (0 = بلا حد أقصى عام).',
+    defaultLimitLabel: 'السقف الافتراضي عند الإضافة (د.ت)',
+    maxCapLabel: 'الحد الأقصى العام للسقف (د.ت)',
+    maxCapHint: 'أدخل 0 للسماح بأي سقف مخصص لكل حريف، أو حدّد سقفاً أعلى لا يُتجاوز.',
+    saveCeilingSettings: 'حفظ إعدادات السقف',
+    ceilingSettingsSaved: 'تم حفظ إعدادات سقف التدين بنجاح.',
+    exceedsMaxCapError: 'سقف الحريف يتجاوز الحد الأقصى العام ({max} د.ت).',
+    nearLimitBadge: 'قريب من السقف',
+    atLimitBadge: 'بلغ السقف',
+    blockedBadge: 'موقوف عن الدين',
+    createdSuccess: 'تمت إضافة الحريف وتحديد سقف التدين بنجاح.',
+    updatedSuccess: 'تم تحديث بيانات الحريف وسقف التدين.',
+    deletedSuccess: 'تم حذف حساب الحريف.',
+    emptyIndebtedTitle: 'لا يوجد حرفاء مديونون حالياً',
+    emptyIndebtedDesc: 'جميع الحرفاء سددوا مستحقاتهم بالكامل.',
+    emptyAllTitle: 'لا يوجد حرفاء مسجلون بعد',
+    emptyAllDesc: 'أضف الحرفاء الدائمين وحدّد سقف التدين لكل حريف لتفعيل البيع بالآجل.',
+    workerManageAction: 'المديونون والسداد',
   },
 };

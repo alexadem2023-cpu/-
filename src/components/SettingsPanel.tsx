@@ -50,6 +50,7 @@ import {
   LanguageCode,
   UserAccount,
 } from '../types/models';
+import {mapAppError, mapAuthError} from '../utils/authErrors';
 import {formatDateTime, isValidEmail} from '../utils/formatters';
 import {PWAInstallButton} from './PWAInstallButton';
 
@@ -120,6 +121,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [rebuildingSummaries, setRebuildingSummaries] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [wifiFormError, setWifiFormError] = useState<string | null>(null);
+  const [payrollCfgError, setPayrollCfgError] = useState<string | null>(null);
+  const [closingCfgError, setClosingCfgError] = useState<string | null>(null);
   const [wifiSavedToast, setWifiSavedToast] = useState(false);
   const [payrollSavedToast, setPayrollSavedToast] = useState(false);
   const [closingSavedToast, setClosingSavedToast] = useState(false);
@@ -243,11 +246,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         latePenaltyPerMinute: Number(latePenaltyPerMinute || '0'),
         absencePenaltyPerDay: Number(absencePenaltyPerDay || '0'),
         shiftClosingDiffThreshold: Math.max(0, Number(shiftClosingThreshold || '5')),
+        defaultCustomerCreditLimit: activeSettings.defaultCustomerCreditLimit ?? 50,
+        maxCustomerCreditLimit: activeSettings.maxCustomerCreditLimit ?? 0,
       });
       setWifiSavedToast(true);
       await refreshWifi();
-    } catch {
-      setWifiFormError(t.auth.errors.unknown);
+    } catch (err) {
+      setWifiFormError(mapAppError(err, t));
     } finally {
       setSavingWifi(false);
     }
@@ -256,6 +261,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const handleSavePayrollSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !isAdmin) return;
+    setPayrollCfgError(null);
     setPayrollSavedToast(false);
     setSavingPayrollCfg(true);
     try {
@@ -268,10 +274,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         latePenaltyPerMinute: Math.max(0, Number(latePenaltyPerMinute || '0')),
         absencePenaltyPerDay: Math.max(0, Number(absencePenaltyPerDay || '0')),
         shiftClosingDiffThreshold: Math.max(0, Number(shiftClosingThreshold || '5')),
+        defaultCustomerCreditLimit: activeSettings.defaultCustomerCreditLimit ?? 50,
+        maxCustomerCreditLimit: activeSettings.maxCustomerCreditLimit ?? 0,
       });
       setPayrollSavedToast(true);
-    } catch {
-      setWifiFormError(t.auth.errors.unknown);
+    } catch (err) {
+      setPayrollCfgError(mapAppError(err, t));
     } finally {
       setSavingPayrollCfg(false);
     }
@@ -280,6 +288,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const handleSaveClosingSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !isAdmin) return;
+    setClosingCfgError(null);
     setClosingSavedToast(false);
     setSavingClosingCfg(true);
     try {
@@ -292,10 +301,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         latePenaltyPerMinute: activeSettings.latePenaltyPerMinute,
         absencePenaltyPerDay: activeSettings.absencePenaltyPerDay,
         shiftClosingDiffThreshold: Math.max(0, Number(shiftClosingThreshold || '0')),
+        defaultCustomerCreditLimit: activeSettings.defaultCustomerCreditLimit ?? 50,
+        maxCustomerCreditLimit: activeSettings.maxCustomerCreditLimit ?? 0,
       });
       setClosingSavedToast(true);
-    } catch {
-      setWifiFormError(t.auth.errors.unknown);
+    } catch (err) {
+      setClosingCfgError(mapAppError(err, t));
     } finally {
       setSavingClosingCfg(false);
     }
@@ -304,12 +315,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const handleRebuildSummaries = async () => {
     if (!user || !isAdmin || rebuildingSummaries) return;
     setMaintenanceMessage(null);
+    setClosingCfgError(null);
     setRebuildingSummaries(true);
     try {
       const res = await rebuildDailySummaries(user);
       setMaintenanceMessage(`${t.settings.rebuildSummariesDone} (${res.daysRebuilt})`);
-    } catch {
-      setMaintenanceMessage(t.auth.errors.unknown);
+    } catch (err) {
+      setClosingCfgError(mapAppError(err, t));
     } finally {
       setRebuildingSummaries(false);
     }
@@ -318,12 +330,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const handleExportBackup = async () => {
     if (!user || !isAdmin || exportingBackup) return;
     setMaintenanceMessage(null);
+    setClosingCfgError(null);
     setExportingBackup(true);
     try {
       const res = await exportCafeBackupJson(user);
       setMaintenanceMessage(`${t.settings.exportBackupDone} (${res.documentsCount})`);
-    } catch {
-      setMaintenanceMessage(t.auth.errors.unknown);
+    } catch (err) {
+      setClosingCfgError(mapAppError(err, t));
     } finally {
       setExportingBackup(false);
     }
@@ -374,7 +387,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       } else if (code === 'auth/network-request-failed') {
         setPasswordError(t.auth.errors.networkError);
       } else {
-        setPasswordError(t.auth.errors.unknown);
+        setPasswordError(mapAppError(err, t));
       }
     } finally {
       setChangingPassword(false);
@@ -403,15 +416,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         code === 'auth/user-token-expired'
       ) {
         setGoogleLinkError(t.settings.googleRequiresRecentLoginError);
-      } else if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request'
-      ) {
-        setGoogleLinkError(t.auth.errors.googlePopupClosed);
-      } else if (code === 'auth/network-request-failed') {
-        setGoogleLinkError(t.auth.errors.networkError);
       } else {
-        setGoogleLinkError(t.auth.errors.unknown);
+        setGoogleLinkError(mapAuthError(err, t));
       }
     } finally {
       setGoogleLinkLoading(false);
@@ -441,10 +447,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         code === 'auth/user-token-expired'
       ) {
         setGoogleLinkError(t.settings.googleRequiresRecentLoginError);
-      } else if (code === 'auth/network-request-failed') {
-        setGoogleLinkError(t.auth.errors.networkError);
       } else {
-        setGoogleLinkError(t.auth.errors.unknown);
+        setGoogleLinkError(mapAuthError(err, t));
       }
     } finally {
       setGoogleLinkLoading(false);
@@ -760,6 +764,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </p>
           </div>
 
+          {payrollCfgError && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+              {payrollCfgError}
+            </div>
+          )}
+
           {payrollSavedToast && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -831,6 +841,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <ClipboardCheck className="w-4 h-4 text-amber-700 dark:text-amber-500" />
             <span>{t.settings.shiftClosingAdminTitle}</span>
           </div>
+
+          {closingCfgError && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+              {closingCfgError}
+            </div>
+          )}
 
           {closingSavedToast && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">

@@ -5,6 +5,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {directCancelOrder, fetchOrdersPage} from '../services/orderService';
 import {Order} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {formatDateTime, getLocalizedName} from '../utils/formatters';
 import {getTodayDateKey} from '../utils/units';
 
@@ -29,6 +30,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [restoreStockOnCancel, setRestoreStockOnCancel] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadFirstPage = useCallback(async () => {
     if (!cafeId) {
@@ -38,6 +40,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       return;
     }
     setLoadingPage(true);
+    setErrorMsg(null);
     try {
       const res = await fetchOrdersPage({
         cafeId,
@@ -49,13 +52,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       setPagedOrders(res.items);
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
-    } catch {
+    } catch (err) {
       setPagedOrders([]);
       setHasMore(false);
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingPage(false);
     }
-  }, [cafeId, filter, dateFilter]);
+  }, [cafeId, filter, dateFilter, t]);
 
   useEffect(() => {
     void loadFirstPage();
@@ -64,6 +68,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
   const handleLoadMore = async () => {
     if (!cafeId || !hasMore || loadingMore) return;
     setLoadingMore(true);
+    setErrorMsg(null);
     try {
       const res = await fetchOrdersPage({
         cafeId,
@@ -78,8 +83,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       });
       setHasMore(res.hasMore);
       setCursor(res.lastDoc);
-    } catch {
+    } catch (err) {
       setHasMore(false);
+      setErrorMsg(mapAppError(err, t));
     } finally {
       setLoadingMore(false);
     }
@@ -95,10 +101,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
   const handleDirectCancel = async (reason: string) => {
     if (!adminUser || !cancelTarget) return;
     await directCancelOrder(adminUser, cancelTarget, reason, restoreStockOnCancel);
+    const baseMsg = restoreStockOnCancel
+      ? t.orders.cancelSuccess
+      : t.orders.cancelSuccessKeepDeducted;
     showToast(
-      restoreStockOnCancel
-        ? t.orders.cancelSuccess
-        : t.orders.cancelSuccessKeepDeducted
+      cancelTarget.paymentMethod === 'credit'
+        ? `${baseMsg} ${t.orders.creditCancelledRestored}`
+        : baseMsg
     );
     await loadFirstPage();
   };
@@ -120,6 +129,15 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
           className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-200"
         >
           {feedback}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
         </div>
       )}
 
@@ -209,6 +227,12 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
                       >
                         {isCancelled ? t.common.cancelled : t.common.completed}
                       </span>
+                      {order.paymentMethod === 'credit' && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                          {t.orders.creditBadge}
+                          {order.customerName ? ` · ${order.customerName}` : ''}
+                        </span>
+                      )}
                       {order.isOfflineOrder && (
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
                           {t.pos.offlineOrderBadge}
@@ -293,11 +317,11 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({orders: liveTodayOrders})
       <CancelReasonSheet
         open={!!cancelTarget}
         title={t.orders.directCancelTitle}
-        description={
+        description={`${
           restoreStockOnCancel
             ? t.orders.directCancelDesc
             : t.orders.directCancelKeepDeductedDesc
-        }
+        }${cancelTarget?.paymentMethod === 'credit' ? ` (${t.orders.creditCancelledRestored})` : ''}`}
         label={t.pos.cancelReasonLabel}
         placeholder={t.pos.cancelReasonPlaceholder}
         confirmLabel={t.orders.directCancelButton}

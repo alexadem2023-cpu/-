@@ -6,6 +6,7 @@ import {useAuth} from '../contexts/AuthContext';
 import {useSettings} from '../contexts/SettingsContext';
 import {createShift, deleteShift, updateShift} from '../services/shiftService';
 import {Shift, ShiftInput, UserAccount} from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 
 interface ShiftsPageProps {
   shifts: Shift[];
@@ -22,6 +23,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({shifts, workers, loading}
   const [deleteTarget, setDeleteTarget] = useState<Shift | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const workerCountByShift = useMemo(() => {
     const map = new Map<string, number>();
@@ -54,10 +56,14 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({shifts, workers, loading}
   const handleDelete = async () => {
     if (!adminUser || !deleteTarget) return;
     setBusyDelete(true);
+    setErrorMsg(null);
     try {
       await deleteShift(adminUser, deleteTarget);
       setDeleteTarget(null);
       showToast(t.shifts.deletedSuccess);
+    } catch (err) {
+      setErrorMsg(mapAppError(err, t));
+      setDeleteTarget(null);
     } finally {
       setBusyDelete(false);
     }
@@ -94,6 +100,15 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({shifts, workers, loading}
           className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-200"
         >
           {feedback}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
         </div>
       )}
 

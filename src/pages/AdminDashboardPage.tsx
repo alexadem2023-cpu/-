@@ -4,6 +4,7 @@ import {
   Banknote,
   BarChart3,
   Clock,
+  CreditCard,
   HandCoins,
   Package,
   Plus,
@@ -29,6 +30,7 @@ import {
   CafeAttendanceSettings,
   CancelRequest,
   CashAdvance,
+  CustomerAccount,
   InventoryItem,
   Order,
   PayrollSlip,
@@ -44,6 +46,7 @@ import {
   getOpenHoursElapsed,
   isForgotCheckout,
 } from '../utils/attendance';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {formatQty, getTodayDateKey, roundTND} from '../utils/units';
 
@@ -60,6 +63,7 @@ interface AdminDashboardPageProps {
   advances?: CashAdvance[];
   advanceRequests?: AdvanceRequest[];
   shiftClosings?: ShiftClosing[];
+  customers?: CustomerAccount[];
   dashboardMetrics?: DashboardMonthMetrics;
   onRebuildSummaries?: () => Promise<void>;
   onNavigate: (tab: AdminTab) => void;
@@ -78,6 +82,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   advances = [],
   advanceRequests = [],
   shiftClosings = [],
+  customers = [],
   dashboardMetrics,
   onRebuildSummaries,
   onNavigate,
@@ -206,6 +211,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     [advanceRequests]
   );
 
+  const {totalCustomerDebts, indebtedCustomersCount} = useMemo(() => {
+    let sum = 0;
+    let count = 0;
+    for (const c of customers) {
+      if (c.currentDebt > 0.001) {
+        sum = roundTND(sum + c.currentDebt);
+        count += 1;
+      }
+    }
+    return {totalCustomerDebts: sum, indebtedCustomersCount: count};
+  }, [customers]);
+
   const closingThreshold = Math.max(
     0,
     Number(cafeSettings?.shiftClosingDiffThreshold ?? 5)
@@ -231,8 +248,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     try {
       await seedDemoData(user);
       setSeedSuccess(true);
-    } catch {
-      setSeedError(t.auth.errors.unknown);
+    } catch (err) {
+      setSeedError(mapAppError(err, t));
     } finally {
       setSeeding(false);
     }
@@ -382,8 +399,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         </div>
       )}
 
-      {/* Phase 4 Financial KPIs: Monthly Payroll Due, Outstanding Advances, Pending Advance Requests */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+      {/* Phase 4 Financial KPIs: Monthly Payroll Due, Outstanding Advances, Pending Advance Requests, Customer Debts */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
           onClick={() => onNavigate('payroll')}
@@ -436,6 +453,33 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </p>
           </div>
           <HandCoins className="w-5 h-5 text-amber-700 dark:text-amber-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('customers')}
+          className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 text-start hover:border-amber-600/50 transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              {t.dashboard.totalCustomerDebts}
+            </p>
+            <p
+              className={`mt-1.5 text-lg font-bold font-mono-tabular ${
+                totalCustomerDebts > 0
+                  ? 'text-rose-700 dark:text-rose-400'
+                  : 'text-stone-900 dark:text-stone-100'
+              }`}
+            >
+              {formatCurrency(totalCustomerDebts)}
+            </p>
+            {indebtedCustomersCount > 0 && (
+              <p className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400">
+                {indebtedCustomersCount} {t.dashboard.indebtedCustomersCount}
+              </p>
+            )}
+          </div>
+          <CreditCard className="w-5 h-5 text-amber-700 dark:text-amber-500 shrink-0" />
         </button>
       </div>
 
@@ -502,7 +546,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             onClick={() => {
               if (onRebuildSummaries) {
                 setRebuilding(true);
-                void onRebuildSummaries().finally(() => setRebuilding(false));
+                setSeedError(null);
+                void onRebuildSummaries()
+                  .catch((err) => setSeedError(mapAppError(err, t)))
+                  .finally(() => setRebuilding(false));
               } else {
                 onNavigate('settings');
               }
@@ -757,6 +804,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           <button
             type="button"
+            onClick={() => onNavigate('customers')}
+            className="min-h-[56px] flex items-center justify-between rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-4 py-3 text-start hover:border-amber-700/50 transition-colors"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <CreditCard className="w-4 h-4 text-[#3B2314] dark:text-amber-500 shrink-0" />
+              <span className="text-xs sm:text-sm font-semibold truncate">{t.dashboard.quickCustomersAction}</span>
+            </div>
+            <Plus className="w-4 h-4 text-stone-400 shrink-0" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => onNavigate('reports')}
             className="min-h-[56px] flex items-center justify-between rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-4 py-3 text-start hover:border-amber-700/50 transition-colors"
           >
@@ -779,7 +838,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             {t.dashboard.paymentMethodLabel}:
           </span>
           <span className="font-semibold text-stone-900 dark:text-stone-100">
-            {t.paymentCashOnly}
+            {t.pos.payCashOption} / {t.pos.payCreditOption}
           </span>
         </div>
 

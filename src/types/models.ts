@@ -129,7 +129,12 @@ export type AuditAction =
   | 'TOGGLE_CAFE_STATUS'
   | 'CREATE_ADMIN_INVITE'
   | 'CANCEL_ADMIN_INVITE'
-  | 'CLAIM_ADMIN_INVITE';
+  | 'CLAIM_ADMIN_INVITE'
+  | 'CREATE_CUSTOMER'
+  | 'UPDATE_CUSTOMER'
+  | 'DELETE_CUSTOMER'
+  | 'CUSTOMER_DEBT_PAYMENT'
+  | 'UPDATE_CREDIT_SETTINGS';
 
 export interface AuditLogEntry {
   id: string;
@@ -320,6 +325,7 @@ export interface OrderItem {
 }
 
 export type OrderStatus = 'completed' | 'cancelled';
+export type OrderPaymentMethod = 'cash' | 'credit';
 
 export interface Order {
   id: string;
@@ -330,7 +336,9 @@ export interface Order {
   totalAmount: number;
   totalCost?: number;
   isOfflineOrder?: boolean;
-  paymentMethod: 'cash';
+  paymentMethod: OrderPaymentMethod;
+  customerId?: string;
+  customerName?: string;
   note: string;
   status: OrderStatus;
   workerUid: string;
@@ -375,6 +383,8 @@ export interface CafeAttendanceSettings {
   latePenaltyPerMinute: number;
   absencePenaltyPerDay: number;
   shiftClosingDiffThreshold: number;
+  defaultCustomerCreditLimit?: number;
+  maxCustomerCreditLimit?: number;
   updatedBy: string;
   updatedAt: Date | null;
 }
@@ -388,6 +398,8 @@ export interface CafeAttendanceSettingsInput {
   latePenaltyPerMinute: number;
   absencePenaltyPerDay: number;
   shiftClosingDiffThreshold?: number;
+  defaultCustomerCreditLimit?: number;
+  maxCustomerCreditLimit?: number;
 }
 
 export interface AttendanceRecord {
@@ -728,3 +740,53 @@ export interface AppNotification {
   createdByUid: string;
   createdAt: Date | null;
 }
+
+// --- Phase 7: Customer Credit / Deferred Payment & Debt Management ---
+
+export type CustomerStatus = 'active' | 'blocked';
+export type CustomerTransactionType = 'credit_sale' | 'payment' | 'credit_cancel';
+
+export interface CustomerAccount {
+  id: string;
+  cafeId: string;
+  fullName: string;
+  phone: string;
+  note: string;
+  creditLimit: number;
+  currentDebt: number;
+  totalCreditSales: number;
+  totalPaid: number;
+  status: CustomerStatus;
+  lastTxId: string;
+  lastTransactionAt: Date | null;
+  createdBy: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface CustomerInput {
+  fullName: string;
+  phone: string;
+  note: string;
+  creditLimit: number;
+  status: CustomerStatus;
+}
+
+export interface CustomerTransaction {
+  id: string;
+  cafeId: string;
+  customerId: string;
+  customerName: string;
+  type: CustomerTransactionType;
+  amount: number;
+  signedDelta: number;
+  balanceAfter: number;
+  orderId: string;
+  orderNumber: number;
+  note: string;
+  dateKey: string;
+  performedByUid: string;
+  performedByUsername: string;
+  createdAt: Date | null;
+}
+

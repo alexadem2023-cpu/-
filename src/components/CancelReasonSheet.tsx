@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {useSettings} from '../contexts/SettingsContext';
+import {mapAppError} from '../utils/authErrors';
 import {BottomSheet} from './BottomSheet';
 
 interface CancelReasonSheetProps {
@@ -60,8 +61,8 @@ export const CancelReasonSheet: React.FC<CancelReasonSheetProps> = ({
     try {
       await onConfirm(trimmed);
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

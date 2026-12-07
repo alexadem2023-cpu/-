@@ -9,6 +9,7 @@ import {
   ProductInput,
   RecipeItem,
 } from '../types/models';
+import {mapAppError} from '../utils/authErrors';
 import {getLocalizedName} from '../utils/formatters';
 import {
   calculateRecipeCost,
@@ -225,8 +226,8 @@ export const ProductFormSheet: React.FC<ProductFormSheetProps> = ({
         await onCreate(payload);
       }
       onClose();
-    } catch {
-      setError(t.auth.errors.unknown);
+    } catch (err) {
+      setError(mapAppError(err, t));
     } finally {
       setSubmitting(false);
     }

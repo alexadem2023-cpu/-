@@ -3,6 +3,7 @@ import {
   doc,
   DocumentData,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -193,7 +194,26 @@ export async function deleteShift(adminUser: UserAccount, shift: Shift): Promise
   }
   const path = `shifts/${shift.id}`;
   try {
+    const assignedSnap = await getDocs(
+      query(
+        collection(db, 'users'),
+        where('cafeId', '==', cafeId),
+        where('shiftId', '==', shift.id)
+      )
+    );
+
     const batch = writeBatch(db);
+    const now = serverTimestamp();
+
+    assignedSnap.docs.forEach((d) => {
+      if (d.data().role === 'worker') {
+        batch.update(d.ref, {
+          shiftId: '',
+          updatedAt: now,
+        });
+      }
+    });
+
     batch.delete(doc(db, 'shifts', shift.id));
 
     const auditRef = createAuditDocRef();
@@ -207,7 +227,7 @@ export async function deleteShift(adminUser: UserAccount, shift: Shift): Promise
         targetUsername: shift.name,
         performedByUid: adminUser.uid,
         performedByUsername: adminUser.username,
-        details: `Deleted shift "${shift.name}".`,
+        details: `Deleted shift "${shift.name}" and cleared ${assignedSnap.size} worker assignments.`,
       })
     );
 

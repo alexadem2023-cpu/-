@@ -210,7 +210,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Cash-only customer order created atomically with stock deduction.",
+      "description": "Cash or deferred credit customer order created atomically with stock deduction.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -221,7 +221,9 @@
         "totalAmount": { "type": "number" },
         "totalCost": { "type": "number" },
         "isOfflineOrder": { "type": "boolean" },
-        "paymentMethod": { "type": "string", "enum": ["cash"] },
+        "paymentMethod": { "type": "string", "enum": ["cash", "credit"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 100 },
         "note": { "type": "string", "maxLength": 300 },
         "status": { "type": "string", "enum": ["completed", "cancelled"] },
         "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -328,7 +330,12 @@
             "TOGGLE_CAFE_STATUS",
             "CREATE_ADMIN_INVITE",
             "CANCEL_ADMIN_INVITE",
-            "CLAIM_ADMIN_INVITE"
+            "CLAIM_ADMIN_INVITE",
+            "CREATE_CUSTOMER",
+            "UPDATE_CUSTOMER",
+            "DELETE_CUSTOMER",
+            "CUSTOMER_DEBT_PAYMENT",
+            "UPDATE_CREDIT_SETTINGS"
           ]
         },
         "targetUid": { "type": "string", "maxLength": 256 },
@@ -354,6 +361,8 @@
         "latePenaltyPerMinute": { "type": "number" },
         "absencePenaltyPerDay": { "type": "number" },
         "shiftClosingDiffThreshold": { "type": "number" },
+        "defaultCustomerCreditLimit": { "type": "number" },
+        "maxCustomerCreditLimit": { "type": "number" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -630,6 +639,52 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "cafeId", "recipientRole", "recipientUid", "type", "targetTab", "referenceId", "actorName", "itemName", "amount", "orderNumber", "monthKey", "dateKey", "decision", "isRead", "createdByUid", "createdAt"]
+    },
+    "CustomerAccount": {
+      "title": "CustomerAccount",
+      "description": "Cafe customer account with credit ceiling and live debt balance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "note": { "type": "string", "maxLength": 300 },
+        "creditLimit": { "type": "number" },
+        "currentDebt": { "type": "number" },
+        "totalCreditSales": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "lastTxId": { "type": "string", "maxLength": 128 },
+        "lastTransactionAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "fullName", "phone", "note", "creditLimit", "currentDebt", "totalCreditSales", "totalPaid", "status", "lastTxId", "lastTransactionAt", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CustomerTransaction": {
+      "title": "CustomerTransaction",
+      "description": "Immutable customer credit sale, cash repayment, and credit order cancellation ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["credit_sale", "payment", "credit_cancel"] },
+        "amount": { "type": "number" },
+        "signedDelta": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "performedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "performedByUsername": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cafeId", "customerId", "customerName", "type", "amount", "signedDelta", "balanceAfter", "orderId", "orderNumber", "note", "dateKey", "performedByUid", "performedByUsername", "createdAt"]
     }
   },
   "firestore": {
@@ -744,6 +799,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "In-app admin and worker notifications."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerAccount" },
+      "description": "Customer credit accounts with credit limits and live debt balances."
+    },
+    "/customerTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/CustomerTransaction" },
+      "description": "Immutable customer debt ledger transactions."
     }
   }
 }
